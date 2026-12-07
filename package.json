@@ -1,0 +1,12 @@
+{
+  "name": "bilibili-space-manager",
+  "version": "1.1.0",
+  "description": "Bilibili 空间全能管理器：关注管理、收藏管理、失效/隐藏修复、分区自动分类与 AI 分组导入导出",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node --test tests/*.test.mjs"
+  },
+  "license": "GPL-3.0-or-later"
+}

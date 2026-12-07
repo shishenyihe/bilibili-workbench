@@ -1,0 +1,17 @@
+# Local dependencies and test output
+node_modules/
+coverage/
+*.log
+
+# Local configuration and editor files
+.env
+.env.*
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Account data exported by the userscript
+bilibili_*.csv
+bilibili_*.json
+bilibili_followings.txt
