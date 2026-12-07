@@ -9,7 +9,7 @@ import {
   randomSleep,
   sleep,
 } from '../core/utils.js';
-import { assignClassificationFields } from '../core/zones.js';
+import { assignClassificationFields, getZoneNameByTid } from '../core/zones.js';
 import { settingsStore, tagCache, TAG_CACHE_TTL, videoDetailCache } from '../core/storage.js';
 import { biliGet, biliPostForm, isRateLimitError, retryOperation, runWithConcurrency } from '../core/http.js';
 
@@ -45,9 +45,10 @@ export async function getFavIds(mediaId, { strict = false } = {}) {
   }
 }
 
-export async function fetchFavPage(mediaId, pn = 1, ps = 20) {
+export async function fetchFavPage(mediaId, pn = 1, ps = 20, tid = 0) {
+  const tidParam = Number(tid) > 0 ? `&tid=${encodeURIComponent(Number(tid))}` : '';
   const res = await biliGet(
-    `https://api.bilibili.com/x/v3/fav/resource/list?media_id=${encodeURIComponent(mediaId)}&pn=${pn}&ps=${ps}&order=mtime&type=0&platform=web`,
+    `https://api.bilibili.com/x/v3/fav/resource/list?media_id=${encodeURIComponent(mediaId)}&pn=${pn}&ps=${ps}&order=mtime&type=0${tidParam}&platform=web`,
   );
   if (Number(res?.code) !== 0) {
     throw new Error(res?.message || `读取收藏夹第 ${pn} 页失败 (code=${res?.code})`);
@@ -56,6 +57,164 @@ export async function fetchFavPage(mediaId, pn = 1, ps = 20) {
     info: res?.data?.info || null,
     medias: Array.isArray(res?.data?.medias) ? res.data.medias : [],
     hasMore: Boolean(res?.data?.has_more),
+  };
+}
+
+export async function getFavPartitions(mediaId, upMid = '') {
+  const targetMid = String(upMid || getSpaceMid() || '').trim();
+  const midParam = targetMid ? `&up_mid=${encodeURIComponent(targetMid)}` : '';
+  const res = await biliGet(
+    `https://api.bilibili.com/x/v3/fav/resource/partition?media_id=${encodeURIComponent(mediaId)}${midParam}`,
+  );
+  const code = Number(res?.code);
+  if (code === -412 || code === -352 || code === -509) {
+    const err = new Error(`触发 B 站接口限流 (code=${code})`);
+    err.rateLimited = true;
+    throw err;
+  }
+  if (code !== 0) {
+    throw new Error(res?.message || `获取收藏夹分区失败 (code=${code})`);
+  }
+  const rawList = Array.isArray(res?.data)
+    ? res.data
+    : (Array.isArray(res?.data?.list) ? res.data.list : (Array.isArray(res?.data?.partitions) ? res.data.partitions : []));
+  const seen = new Set();
+  const partitions = [];
+  for (const item of rawList) {
+    const tid = Number(item?.tid || 0);
+    if (!Number.isInteger(tid) || tid <= 0 || seen.has(tid)) continue;
+    const count = item?.count != null ? Number(item.count) : null;
+    if (count !== null && Number.isFinite(count) && count <= 0) continue;
+    const name = String(item?.name || item?.tname || getZoneNameByTid(tid) || '').trim();
+    if (!name || name === '全部分区') continue;
+    seen.add(tid);
+    partitions.push({ tid, name, count: count ?? 0 });
+  }
+  return partitions;
+}
+
+export async function enrichZonesByPartitions(
+  videos,
+  { mediaId, upMid = '', controller = null, useMainZone = true, delayRange = [160, 280], onProgress = null } = {},
+) {
+  let cached = 0;
+  let matched = 0;
+  let rateLimited = false;
+  const pendingByAid = new Map();
+
+  for (const v of videos) {
+    v._detailFailed = false;
+    if (v.title === '已失效视频' || Number(v.attr) === 9 || Number(v.attr) === 1) continue;
+    const aid = String(v?.id || v?.aid || '');
+    if (!aid) continue;
+    if (!v.tname || v.tname === '未知分区') {
+      const hit = videoDetailCache.get(aid);
+      if (hit && hit.tname && hit.tname !== '未知分区' && (useMainZone || !hit.isMainOnly)) {
+        v.tid = hit.tid || v.tid || 0;
+        v.tname = hit.tname;
+        cached++;
+        continue;
+      }
+      pendingByAid.set(aid, v);
+    }
+  }
+
+  const targetTotal = pendingByAid.size;
+  if (!targetTotal || !mediaId) {
+    assignClassificationFields(videos, useMainZone);
+    return { videos, matched: 0, cached, remaining: pendingByAid.size, usedPartitions: true, partitionCount: 0, rateLimited };
+  }
+
+  let partitions = [];
+  try {
+    partitions = await retryOperation(() => getFavPartitions(mediaId, upMid), { retries: 1 });
+  } catch (err) {
+    if (isRateLimitError(err)) rateLimited = true;
+    assignClassificationFields(videos, useMainZone);
+    return { videos, matched: 0, cached, remaining: pendingByAid.size, usedPartitions: false, partitionCount: 0, rateLimited, error: err };
+  }
+
+  if (!partitions.length) {
+    assignClassificationFields(videos, useMainZone);
+    return { videos, matched: 0, cached, remaining: pendingByAid.size, usedPartitions: false, partitionCount: 0, rateLimited };
+  }
+
+  const ordered = [...partitions].sort((a, b) => (b.count || 0) - (a.count || 0));
+  const [minDelay, maxDelay] = Array.isArray(delayRange) ? delayRange : [160, 280];
+  const cacheEntries = [];
+
+  for (let i = 0; i < ordered.length && pendingByAid.size > 0; i++) {
+    const part = ordered[i];
+    if (controller) await controller.waitIfPaused();
+    let pn = 1;
+    let hasMore = true;
+    while (hasMore && pendingByAid.size > 0) {
+      if (controller) await controller.waitIfPaused();
+      let page;
+      try {
+        page = await retryOperation(() => fetchFavPage(mediaId, pn, 20, part.tid), { retries: 1 });
+      } catch (err) {
+        if (isRateLimitError(err)) {
+          rateLimited = true;
+          break;
+        }
+        break;
+      }
+      if (!page.medias.length) break;
+      for (const m of page.medias) {
+        const aid = String(m?.id || '');
+        const target = pendingByAid.get(aid);
+        if (!target) continue;
+        target.tid = part.tid;
+        target.tname = part.name;
+        pendingByAid.delete(aid);
+        matched++;
+        const prev = videoDetailCache.get(aid);
+        if (!prev || prev.isMainOnly || !prev.tname || prev.tname === '未知分区') {
+          cacheEntries.push([
+            aid,
+            {
+              tid: part.tid,
+              tname: part.name,
+              up: target.upper?.name || '',
+              mid: target.upper?.mid || 0,
+              bvid: target.bvid || '',
+              title: target.title || '',
+              isMainOnly: true,
+            },
+          ]);
+        }
+      }
+      onProgress?.({
+        current: matched,
+        total: targetTotal,
+        partitionName: part.name,
+        partitionIndex: i + 1,
+        partitionTotal: ordered.length,
+        rateLimited,
+      });
+      hasMore = page.hasMore && pendingByAid.size > 0;
+      pn++;
+      if (hasMore && maxDelay > 0) await randomSleep(minDelay, maxDelay);
+    }
+    if (rateLimited) break;
+    if (i + 1 < ordered.length && pendingByAid.size > 0 && maxDelay > 0) {
+      await randomSleep(minDelay, maxDelay);
+    }
+  }
+
+  if (cacheEntries.length) {
+    videoDetailCache.setMany(cacheEntries);
+  }
+  assignClassificationFields(videos, useMainZone);
+  return {
+    videos,
+    matched,
+    cached,
+    remaining: pendingByAid.size,
+    usedPartitions: true,
+    partitionCount: ordered.length,
+    rateLimited,
   };
 }
 
@@ -97,9 +256,9 @@ export async function getFavVideos(
   };
 }
 
-export async function getVideoInfo(aid) {
+export async function getVideoInfo(aid, { requireSubZone = false } = {}) {
   const cached = videoDetailCache.get(aid);
-  if (cached && cached.tid && cached.tname) return cached;
+  if (cached && cached.tid && cached.tname && (!requireSubZone || !cached.isMainOnly)) return cached;
   const res = await biliGet(`https://api.bilibili.com/x/web-interface/view?aid=${encodeURIComponent(aid)}`);
   const code = Number(res?.code);
   if (code === -412 || code === -352 || code === -509) {
@@ -118,6 +277,7 @@ export async function getVideoInfo(aid) {
     mid: d.owner?.mid || 0,
     bvid: d.bvid || '',
     title: d.title || '',
+    isMainOnly: false,
   };
   if (detail.tid && detail.tname && detail.tname !== '未知分区') {
     videoDetailCache.set(aid, detail);
@@ -127,41 +287,57 @@ export async function getVideoInfo(aid) {
 
 export async function enrichVideoDetails(
   videos,
-  { concurrency = 2, useMainZone = true, delayRange = [350, 600], controller = null, onProgress = null } = {},
+  {
+    concurrency = 2,
+    useMainZone = true,
+    delayRange = [350, 600],
+    maxFetch = Infinity,
+    controller = null,
+    onProgress = null,
+  } = {},
 ) {
   let done = 0;
   let fetched = 0;
   let cached = 0;
   let failed = 0;
+  let skippedLimit = 0;
   let rateLimited = false;
+  let limitReached = false;
   const total = videos.length;
   const [minDelay, maxDelay] = Array.isArray(delayRange) ? delayRange : [350, 600];
+  const requireSubZone = !useMainZone;
 
   await runWithConcurrency(
     videos,
     concurrency,
     async (v) => {
       v._detailFailed = false;
-      if (v.title === '已失效视频' || Number(v.attr) === 9) {
+      if (v.title === '已失效视频' || Number(v.attr) === 9 || Number(v.attr) === 1) {
         done++;
-        if (onProgress) onProgress({ current: done, total, failed, rateLimited });
+        if (onProgress) onProgress({ current: done, total, failed, rateLimited, limitReached });
         return;
       }
-      if (!v.tname || v.tname === '未知分区') {
+      const needsSubUpgrade = requireSubZone && v._zoneGranularity === 'main';
+      if (!v.tname || v.tname === '未知分区' || needsSubUpgrade) {
         const hit = videoDetailCache.get(v.id);
-        if (hit && hit.tid && hit.tname) {
+        if (hit && hit.tid && hit.tname && (!requireSubZone || !hit.isMainOnly)) {
           v.tid = hit.tid;
           v.tname = hit.tname;
+          v._zoneGranularity = hit.isMainOnly ? 'main' : 'sub';
           cached++;
         } else if (rateLimited) {
           v._detailFailed = true;
           failed++;
+        } else if (fetched >= maxFetch) {
+          limitReached = true;
+          skippedLimit++;
         } else {
           try {
-            const detail = await retryOperation(() => getVideoInfo(v.id), { retries: 1 });
+            const detail = await retryOperation(() => getVideoInfo(v.id, { requireSubZone }), { retries: 1 });
             if (detail && detail.tname) {
               v.tid = detail.tid;
               v.tname = detail.tname;
+              v._zoneGranularity = 'sub';
               fetched++;
             } else {
               v._detailFailed = true;
@@ -178,12 +354,12 @@ export async function enrichVideoDetails(
         }
       }
       done++;
-      if (onProgress) onProgress({ current: done, total, failed, rateLimited });
+      if (onProgress) onProgress({ current: done, total, failed, rateLimited, limitReached });
     },
     controller,
   );
   assignClassificationFields(videos, useMainZone);
-  return { videos, fetched, cached, failed, rateLimited };
+  return { videos, fetched, cached, failed, skippedLimit, rateLimited, limitReached };
 }
 
 export async function getVideoTags(bvid) {

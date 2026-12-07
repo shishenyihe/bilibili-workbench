@@ -25,10 +25,11 @@ const MODULE_ORDER = [
   'modules/follow-quick-unfollow.js',
   'modules/follow-pager.js',
   'modules/fav-pager.js',
+  'ui/views/follow-ai-panel.js',
   'ui/views/follow-view.js',
+  'ui/views/fav-classifier-panels.js',
   'ui/views/fav-manager-view.js',
   'ui/views/fav-fix-view.js',
-  'ui/views/classifier-view.js',
   'ui/views/settings-view.js',
   'ui/shell.js',
   'main.js',
@@ -37,7 +38,7 @@ const MODULE_ORDER = [
 const USERSCRIPT_HEADER = `// ==UserScript==
 // @name         [Bilibili] 空间全能管理器 (关注管理 + 收藏管理 + 失效修复 + 智能分类)
 // @namespace    bilibili-space-manager
-// @version      1.1.0
+// @version      1.2.0
 // @description  整合关注管理器、全新收藏管理器、失效与隐藏视频修复、分区自动分类、AI分组导入导出及全收藏夹一键导出，零外部依赖，现代亮暗双主题全屏工作台
 // @author       Bilibili Space Manager Contributors
 // @license      GPL-3.0-or-later

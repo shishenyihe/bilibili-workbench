@@ -1,16 +1,18 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createPauseController, setRequestImplementation } from '../src/core/http.js';
+import { favFixCache, videoDetailCache } from '../src/core/storage.js';
 import {
   applyGroupingPlan,
   buildCSVText,
   enrichVideoDetails,
+  enrichZonesByPartitions,
   prepareGroupingPlan,
   runZoneClassification,
   sortVideosByFavTimeAsc,
   validateGroupingPlan,
 } from '../src/modules/fav-classifier.js';
-import { buildFoldersExportJSON } from '../src/modules/fav-manager.js';
+import { buildFoldersExportJSON, decorateFavVideos } from '../src/modules/fav-manager.js';
 
 const first = 'BV17x411w7KC';
 const second = 'BV1Q541167Qg';
@@ -283,4 +285,82 @@ test('分区详情遇到 HTTP 412 立即熔断且不会把失败视频误分进�
   assert.equal(cls.succeeded, 1);
   assert.equal(cls.skipped, 2);
   assert.deepEqual(createdFolders, ['动画']);
+});
+
+test('官方分区批量反查零 view 请求补全主分区，列表装饰自动回填缓存且子分区可按需升级', async (t) => {
+  videoDetailCache.clear();
+  favFixCache.clear();
+  let partitionCalls = 0;
+  let viewCalls = 0;
+  const tidCalls = [];
+  setRequestImplementation(({ url, onload }) => {
+    const reply = (data) => onload({ status: 200, response: { code: 0, data } });
+    if (url.includes('/fav/resource/partition')) {
+      partitionCalls++;
+      return reply([
+        { tid: 0, name: '全部分区', count: 3 },
+        { tid: 1, name: '动画', count: 2 },
+        { tid: 3, name: '音乐', count: 1 },
+        { tid: 4, name: '游戏', count: 0 },
+      ]);
+    }
+    if (url.includes('/fav/resource/list')) {
+      const tid = Number(new URL(url).searchParams.get('tid'));
+      tidCalls.push(tid);
+      if (tid === 1) return reply({ medias: [{ id: 9101 }, { id: 9102 }], has_more: false });
+      if (tid === 3) return reply({ medias: [{ id: 9103 }], has_more: false });
+      return reply({ medias: [], has_more: false });
+    }
+    if (url.includes('/web-interface/view')) {
+      viewCalls++;
+      const aid = Number(new URL(url).searchParams.get('aid'));
+      if (aid === 9101) return reply({ tid: 25, tname: 'MMD·3D' });
+      return reply({ tid: 28, tname: '原创音乐' });
+    }
+    return reply(null);
+  });
+  t.after(() => {
+    setRequestImplementation(null);
+    videoDetailCache.clear();
+    favFixCache.clear();
+  });
+
+  const rawList = [
+    { id: 9101, bvid: first, title: '动画视频A' },
+    { id: 9102, bvid: second, title: '动画视频B' },
+    { id: 9103, bvid: 'BV1xx411c7mD', title: '音乐视频C' },
+  ];
+
+  const fastRes = await enrichZonesByPartitions(rawList, { mediaId: '500', upMid: '10086', delayRange: [0, 0] });
+  assert.equal(fastRes.usedPartitions, true);
+  assert.equal(fastRes.matched, 3);
+  assert.equal(fastRes.remaining, 0);
+  assert.equal(partitionCalls, 1);
+  assert.equal(viewCalls, 0);
+  assert.deepEqual(tidCalls, [1, 3]);
+  assert.deepEqual(rawList.map((v) => v.classTname), ['动画', '动画', '音乐']);
+
+  // 重新渲染不含 tname/tid 的原始列表时，decorateFavVideos 零请求回填 videoDetailCache 和 favFixCache
+  favFixCache.set('9104', { archive: 'bp', title: '已修复科技视频', tid: 188 });
+  const freshRaw = [
+    { id: 9101, bvid: first, title: '动画视频A' },
+    { id: 9103, bvid: 'BV1xx411c7mD', title: '音乐视频C' },
+    { id: 9104, title: '已失效视频', attr: 9 },
+  ];
+  const decorated = decorateFavVideos(freshRaw, { folderId: '500', folderTitle: '测试夹' });
+  assert.deepEqual(decorated.map((v) => v.classTname), ['动画', '音乐', '科技']);
+
+  // 精细子分区模式对 isMainOnly 缓存按需升级，且遵守 maxFetch 上限
+  const subTargets = decorated.slice(0, 2);
+  const subRes = await enrichVideoDetails(subTargets, {
+    concurrency: 1,
+    useMainZone: false,
+    maxFetch: 1,
+    delayRange: [0, 0],
+  });
+  assert.equal(viewCalls, 1);
+  assert.equal(subRes.fetched, 1);
+  assert.equal(subRes.limitReached, true);
+  assert.equal(subRes.skippedLimit, 1);
+  assert.equal(subTargets[0].classTname, 'MMD·3D');
 });

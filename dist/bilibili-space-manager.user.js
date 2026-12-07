@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [Bilibili] 空间全能管理器 (关注管理 + 收藏管理 + 失效修复 + 智能分类)
 // @namespace    bilibili-space-manager
-// @version      1.1.0
+// @version      1.2.0
 // @description  整合关注管理器、全新收藏管理器、失效与隐藏视频修复、分区自动分类、AI分组导入导出及全收藏夹一键导出，零外部依赖，现代亮暗双主题全屏工作台
 // @author       Bilibili Space Manager Contributors
 // @license      GPL-3.0-or-later
@@ -114,7 +114,7 @@ function md5(input) {
 
   // ==================== core/utils.js ====================
 const BVID_PATTERN = /^BV[0-9A-Za-z]{10}$/;
-const BSM_VERSION = '1.1.0';
+const BSM_VERSION = '1.2.0';
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -317,46 +317,59 @@ function normalizeImgUrl(url) {
 
 
   // ==================== core/zones.js ====================
-// Bilibili video zone v2 mapping (sub-zone -> main-zone)
+// Bilibili video zone mapping (sub-zone / tid -> main-zone)
 const MAIN_ZONE_SET = new Set([
   '动画', '番剧', '国创', '音乐', '舞蹈', '游戏', '知识', '科技', '数码',
   '生活', '美食', '汽车', '动物圈', '运动', '时尚', '娱乐', '影视',
   '纪录片', '电影', '电视剧', '鬼畜', '资讯', '直播',
+  // B站 v2 新增主分区
+  '小剧场', '情感', '旅游出行', '家居房产', '三农', '亲子', '人文历史',
+  '人工智能', '体育运动', '绘画', '手工', 'vlog',
 ]);
 
 const SUB_TO_MAIN_BY_NAME = {
   // 动画/番剧/国创
   'MAD·AMV': '动画', 'MMD·3D': '动画', '短片·手书·配音': '动画', '综合': '动画',
   '动画资讯': '动画', '布袋戏': '国创', '特摄': '动画', '国产动画': '国创', '欧美动画': '动画',
+  '国产原创相关': '国创', '动态漫·广播剧': '国创', '连载动画': '番剧', '完结动画': '番剧', '官方延伸': '番剧',
+  '同人·手书': '动画', '配音': '动画', '模玩·周边': '动画', '二次元线下': '动画', '动画综合': '动画',
   // 音乐
   '原创音乐': '音乐', '翻唱': '音乐', 'VOCALOID·UTAU': '音乐', '演奏': '音乐', 'MV': '音乐',
-  '音乐现场': '音乐', '音乐综合': '音乐', '音乐教学': '音乐', '音乐资讯': '音乐',
+  '音乐现场': '音乐', '音乐综合': '音乐', '音乐教学': '音乐', '音乐资讯': '音乐', '乐评盘点': '音乐',
+  '电音': '音乐', '说唱': '音乐', 'AI音乐': '音乐',
   // 舞蹈
-  '宅舞': '舞蹈', '街舞': '舞蹈', '舞蹈综合': '舞蹈', '舞蹈教程': '舞蹈',
+  '宅舞': '舞蹈', '街舞': '舞蹈', '舞蹈综合': '舞蹈', '舞蹈教程': '舞蹈', '明星舞蹈': '舞蹈', '中国舞': '舞蹈',
+  '手势·网红舞': '舞蹈', '国风舞蹈': '舞蹈',
   // 游戏
   '单机游戏': '游戏', '电子竞技': '游戏', '手机游戏': '游戏', '网络游戏': '游戏',
   '桌游棋牌': '游戏', 'GMV': '游戏', '音游': '游戏', 'Mugen': '游戏', '游戏知识': '游戏', '游戏赛事': '游戏',
+  '游戏杂谈': '游戏', '游戏攻略': '游戏',
   // 知识/科技/数码
-  '科学': '知识', '社科·法律·心理': '知识', '校园学习': '知识', '职业职场': '知识',
-  '人文历史': '知识', '设计·创意': '知识', '财经商业': '知识', '运动科普': '知识', '汽车知识': '知识',
-  '极客DIY': '科技', '机械': '科技', '软件应用': '科技', '野生技术协会': '科技',
+  '科学': '知识', '科学科普': '知识', '社科·法律·心理': '知识', '社科人文': '知识', '校园学习': '知识', '职业职场': '知识',
+  '人文历史': '知识', '设计·创意': '知识', '财经商业': '知识', '运动科普': '知识', '汽车知识': '知识', '野生技术协会': '知识',
+  '极客DIY': '科技', '机械': '科技', '软件应用': '科技', '科工机械': '科技', '计算机技术': '科技', '工程': '科技',
+  '电子产品': '科技', '编程': '科技', '人工智能': '科技', 'AI': '科技', '科技数码': '科技',
   '手机平板': '数码', '电脑装机': '数码', '摄影摄像': '数码', '影音智能': '数码',
-  '计算机技术': '科技', '科工机械': '科技', '科学科普': '科技', '工程': '科技',
-  '电子产品': '科技', '编程': '科技', '人工智能': '科技', 'AI': '科技',
   // 生活/美食/动物圈/汽车/运动/时尚/娱乐
   '搞笑': '生活', '日常': '生活', '手工': '生活', '绘画': '生活', '户外': '生活', '其他': '生活',
-  '美食制作': '美食', '美食侦探': '美食', '美食测评': '美食', '田园美食': '美食',
+  '亲子': '生活', '出行': '生活', '三农': '生活', '家居房产': '生活', '情感': '生活', 'vlog': '生活', '生活经验': '生活',
+  '美食制作': '美食', '美食侦探': '美食', '美食测评': '美食', '田园美食': '美食', '美食记录': '美食',
   '喵星人': '动物圈', '汪星人': '动物圈', '大熊猫': '动物圈', '野生动物': '动物圈', '动物综合': '动物圈',
-  '赛车': '汽车', '改装': '汽车', '新能源车': '汽车', '汽车生活': '汽车', '摩托': '汽车',
-  '篮球': '运动', '足球': '运动', '羽毛球': '运动', '乒乓球': '运动', '健身': '运动',
-  '美妆': '时尚', '服饰': '时尚', 'T台': '时尚', '风尚标': '时尚',
-  '综艺': '娱乐', '明星': '娱乐', '娱乐圈': '娱乐', '演出': '娱乐',
+  '爬宠': '动物圈', '小宠异宠': '动物圈', '动物二创': '动物圈', '动物': '动物圈',
+  '赛车': '汽车', '改装': '汽车', '改装玩车': '汽车', '新能源车': '汽车', '汽车生活': '汽车', '摩托': '汽车',
+  '购车攻略': '汽车', '房车': '汽车', '汽车文化': '汽车',
+  '篮球': '运动', '足球': '运动', '羽毛球': '运动', '乒乓球': '运动', '健身': '运动', '竞技体育': '运动',
+  '运动综合': '运动', '运动文化': '运动', '体育运动': '运动',
+  '美妆': '时尚', '美妆护肤': '时尚', '仿妆cos': '时尚', '穿搭': '时尚', '服饰': '时尚', 'T台': '时尚', '风尚标': '时尚', '时尚潮流': '时尚',
+  '综艺': '娱乐', '明星': '娱乐', '娱乐圈': '娱乐', '演出': '娱乐', '娱乐杂谈': '娱乐', '粉丝创作': '娱乐', '明星综合': '娱乐',
   // 影视
-  '影视杂谈': '影视', '影视剪辑': '影视', '预告': '影视', '影视混剪': '影视', '影视评测': '影视',
+  '影视杂谈': '影视', '影视剪辑': '影视', '预告': '影视', '预告·资讯': '影视', '影视混剪': '影视', '影视评测': '影视', '小剧场': '影视', '短片': '影视',
   // 鬼畜
-  '鬼畜调教': '鬼畜', '音MAD': '鬼畜', '人力VOCALOID': '鬼畜', '教程演示': '鬼畜',
+  '鬼畜调教': '鬼畜', '音MAD': '鬼畜', '人力VOCALOID': '鬼畜', '鬼畜剧场': '鬼畜', '教程演示': '鬼畜',
   // 纪录片
-  '人文·历史': '纪录片', '科学·探索·自然': '纪录片', '军事': '纪录片',
+  '人文·历史': '纪录片', '科学·探索·自然': '纪录片', '军事': '纪录片', '社会·美食·旅行': '纪录片',
+  // 资讯
+  '热点': '资讯', '环球': '资讯', '社会': '资讯', '综合资讯': '资讯',
 };
 
 const FAVFIX_CATEGORIES = [
@@ -377,28 +390,66 @@ const FAVFIX_CATEGORIES = [
   '', '', '', '', '', '汽车', '', '', '', '', '', '', '', '', '', '', '运动',
 ];
 
-function getMainZoneName(tname) {
-  if (!tname) return null;
-  if (MAIN_ZONE_SET.has(tname)) return tname;
-  return SUB_TO_MAIN_BY_NAME[tname] || null;
+// Official Bilibili v1/v2 tid -> main zone name fallback map
+const TID_TO_MAIN_ZONE = {
+  1: '动画', 24: '动画', 25: '动画', 47: '动画', 210: '动画', 86: '动画', 253: '动画', 257: '动画', 27: '动画',
+  13: '番剧', 33: '番剧', 32: '番剧', 51: '番剧', 152: '番剧',
+  167: '国创', 153: '国创', 168: '国创', 169: '国创', 195: '国创', 170: '国创',
+  3: '音乐', 28: '音乐', 31: '音乐', 30: '音乐', 59: '音乐', 193: '音乐', 29: '音乐', 130: '音乐', 243: '音乐', 244: '音乐', 265: '音乐', 266: '音乐', 267: '音乐',
+  129: '舞蹈', 20: '舞蹈', 198: '舞蹈', 199: '舞蹈', 200: '舞蹈', 154: '舞蹈', 156: '舞蹈', 255: '舞蹈',
+  4: '游戏', 17: '游戏', 171: '游戏', 172: '游戏', 65: '游戏', 173: '游戏', 121: '游戏', 136: '游戏', 19: '游戏',
+  36: '知识', 201: '知识', 124: '知识', 228: '知识', 207: '知识', 208: '知识', 209: '知识', 229: '知识', 122: '知识',
+  188: '科技', 95: '科技', 230: '科技', 231: '科技', 232: '科技', 233: '科技', 262: '科技', 263: '科技', 264: '科技',
+  234: '运动', 235: '运动', 249: '运动', 164: '运动', 236: '运动', 237: '运动', 238: '运动',
+  223: '汽车', 258: '汽车', 245: '汽车', 246: '汽车', 247: '汽车', 248: '汽车', 240: '汽车', 227: '汽车', 176: '汽车',
+  160: '生活', 138: '生活', 250: '生活', 251: '生活', 239: '生活', 161: '生活', 162: '生活', 21: '生活', 163: '生活', 174: '生活', 254: '生活',
+  211: '美食', 76: '美食', 212: '美食', 213: '美食', 214: '美食', 215: '美食',
+  217: '动物圈', 218: '动物圈', 219: '动物圈', 220: '动物圈', 221: '动物圈', 222: '动物圈', 75: '动物圈',
+  119: '鬼畜', 22: '鬼畜', 26: '鬼畜', 126: '鬼畜', 216: '鬼畜', 127: '鬼畜',
+  155: '时尚', 157: '时尚', 252: '时尚', 158: '时尚', 159: '时尚', 192: '时尚',
+  202: '资讯', 203: '资讯', 204: '资讯', 205: '资讯', 206: '资讯',
+  5: '娱乐', 71: '娱乐', 241: '娱乐', 242: '娱乐', 137: '娱乐', 260: '娱乐', 261: '娱乐',
+  181: '影视', 182: '影视', 183: '影视', 85: '影视', 184: '影视', 256: '影视', 259: '影视',
+  177: '纪录片', 37: '纪录片', 178: '纪录片', 179: '纪录片', 180: '纪录片',
+  23: '电影', 147: '电影', 145: '电影', 146: '电影', 83: '电影',
+  11: '电视剧', 185: '电视剧', 187: '电视剧',
+};
+
+function getZoneNameByTid(tid) {
+  const num = Number(tid);
+  if (!Number.isFinite(num) || num <= 0) return '';
+  return TID_TO_MAIN_ZONE[num] || FAVFIX_CATEGORIES[num] || '';
+}
+
+function getMainZoneName(tname, tid = 0) {
+  const raw = String(tname || '').trim();
+  if (raw && raw !== '未知分区') {
+    if (MAIN_ZONE_SET.has(raw)) return raw;
+    if (SUB_TO_MAIN_BY_NAME[raw]) return SUB_TO_MAIN_BY_NAME[raw];
+  }
+  const byTid = getZoneNameByTid(tid);
+  if (byTid) return byTid;
+  return null;
 }
 
 function assignClassificationFields(videos, useMainZone = true) {
   if (!Array.isArray(videos)) return;
   for (const v of videos) {
-    const name = v?.tname || '';
+    const rawName = String(v?.tname || '').trim();
+    const tid = Number(v?.tid || 0);
+    const resolvedName = (rawName && rawName !== '未知分区') ? rawName : getZoneNameByTid(tid);
     if (useMainZone) {
-      const main = getMainZoneName(name);
+      const main = getMainZoneName(resolvedName, tid);
       if (main) {
         v.classTname = main;
         v.classTid = `M:${main}`;
       } else {
-        v.classTname = name || '未知分区';
-        v.classTid = v?.tid != null ? String(v.tid) : 'unknown';
+        v.classTname = resolvedName || '未知分区';
+        v.classTid = tid > 0 ? String(tid) : 'unknown';
       }
     } else {
-      v.classTname = name || '未知分区';
-      v.classTid = v?.tid != null ? String(v.tid) : 'unknown';
+      v.classTname = resolvedName || '未知分区';
+      v.classTid = tid > 0 ? String(tid) : 'unknown';
     }
   }
 }
@@ -765,6 +816,17 @@ function createJsonLocalCache(lsKey) {
       const store = load();
       store[String(id ?? '')] = data;
       save();
+    },
+    setMany(entries) {
+      const store = load();
+      let changed = 0;
+      for (const [id, data] of entries) {
+        if (id == null || id === '') continue;
+        store[String(id)] = data;
+        changed++;
+      }
+      if (changed > 0) save();
+      return changed;
     },
     del(id) {
       const store = load();
@@ -1851,9 +1913,10 @@ async function getFavIds(mediaId, { strict = false } = {}) {
   }
 }
 
-async function fetchFavPage(mediaId, pn = 1, ps = 20) {
+async function fetchFavPage(mediaId, pn = 1, ps = 20, tid = 0) {
+  const tidParam = Number(tid) > 0 ? `&tid=${encodeURIComponent(Number(tid))}` : '';
   const res = await biliGet(
-    `https://api.bilibili.com/x/v3/fav/resource/list?media_id=${encodeURIComponent(mediaId)}&pn=${pn}&ps=${ps}&order=mtime&type=0&platform=web`,
+    `https://api.bilibili.com/x/v3/fav/resource/list?media_id=${encodeURIComponent(mediaId)}&pn=${pn}&ps=${ps}&order=mtime&type=0${tidParam}&platform=web`,
   );
   if (Number(res?.code) !== 0) {
     throw new Error(res?.message || `读取收藏夹第 ${pn} 页失败 (code=${res?.code})`);
@@ -1862,6 +1925,164 @@ async function fetchFavPage(mediaId, pn = 1, ps = 20) {
     info: res?.data?.info || null,
     medias: Array.isArray(res?.data?.medias) ? res.data.medias : [],
     hasMore: Boolean(res?.data?.has_more),
+  };
+}
+
+async function getFavPartitions(mediaId, upMid = '') {
+  const targetMid = String(upMid || getSpaceMid() || '').trim();
+  const midParam = targetMid ? `&up_mid=${encodeURIComponent(targetMid)}` : '';
+  const res = await biliGet(
+    `https://api.bilibili.com/x/v3/fav/resource/partition?media_id=${encodeURIComponent(mediaId)}${midParam}`,
+  );
+  const code = Number(res?.code);
+  if (code === -412 || code === -352 || code === -509) {
+    const err = new Error(`触发 B 站接口限流 (code=${code})`);
+    err.rateLimited = true;
+    throw err;
+  }
+  if (code !== 0) {
+    throw new Error(res?.message || `获取收藏夹分区失败 (code=${code})`);
+  }
+  const rawList = Array.isArray(res?.data)
+    ? res.data
+    : (Array.isArray(res?.data?.list) ? res.data.list : (Array.isArray(res?.data?.partitions) ? res.data.partitions : []));
+  const seen = new Set();
+  const partitions = [];
+  for (const item of rawList) {
+    const tid = Number(item?.tid || 0);
+    if (!Number.isInteger(tid) || tid <= 0 || seen.has(tid)) continue;
+    const count = item?.count != null ? Number(item.count) : null;
+    if (count !== null && Number.isFinite(count) && count <= 0) continue;
+    const name = String(item?.name || item?.tname || getZoneNameByTid(tid) || '').trim();
+    if (!name || name === '全部分区') continue;
+    seen.add(tid);
+    partitions.push({ tid, name, count: count ?? 0 });
+  }
+  return partitions;
+}
+
+async function enrichZonesByPartitions(
+  videos,
+  { mediaId, upMid = '', controller = null, useMainZone = true, delayRange = [160, 280], onProgress = null } = {},
+) {
+  let cached = 0;
+  let matched = 0;
+  let rateLimited = false;
+  const pendingByAid = new Map();
+
+  for (const v of videos) {
+    v._detailFailed = false;
+    if (v.title === '已失效视频' || Number(v.attr) === 9 || Number(v.attr) === 1) continue;
+    const aid = String(v?.id || v?.aid || '');
+    if (!aid) continue;
+    if (!v.tname || v.tname === '未知分区') {
+      const hit = videoDetailCache.get(aid);
+      if (hit && hit.tname && hit.tname !== '未知分区' && (useMainZone || !hit.isMainOnly)) {
+        v.tid = hit.tid || v.tid || 0;
+        v.tname = hit.tname;
+        cached++;
+        continue;
+      }
+      pendingByAid.set(aid, v);
+    }
+  }
+
+  const targetTotal = pendingByAid.size;
+  if (!targetTotal || !mediaId) {
+    assignClassificationFields(videos, useMainZone);
+    return { videos, matched: 0, cached, remaining: pendingByAid.size, usedPartitions: true, partitionCount: 0, rateLimited };
+  }
+
+  let partitions = [];
+  try {
+    partitions = await retryOperation(() => getFavPartitions(mediaId, upMid), { retries: 1 });
+  } catch (err) {
+    if (isRateLimitError(err)) rateLimited = true;
+    assignClassificationFields(videos, useMainZone);
+    return { videos, matched: 0, cached, remaining: pendingByAid.size, usedPartitions: false, partitionCount: 0, rateLimited, error: err };
+  }
+
+  if (!partitions.length) {
+    assignClassificationFields(videos, useMainZone);
+    return { videos, matched: 0, cached, remaining: pendingByAid.size, usedPartitions: false, partitionCount: 0, rateLimited };
+  }
+
+  const ordered = [...partitions].sort((a, b) => (b.count || 0) - (a.count || 0));
+  const [minDelay, maxDelay] = Array.isArray(delayRange) ? delayRange : [160, 280];
+  const cacheEntries = [];
+
+  for (let i = 0; i < ordered.length && pendingByAid.size > 0; i++) {
+    const part = ordered[i];
+    if (controller) await controller.waitIfPaused();
+    let pn = 1;
+    let hasMore = true;
+    while (hasMore && pendingByAid.size > 0) {
+      if (controller) await controller.waitIfPaused();
+      let page;
+      try {
+        page = await retryOperation(() => fetchFavPage(mediaId, pn, 20, part.tid), { retries: 1 });
+      } catch (err) {
+        if (isRateLimitError(err)) {
+          rateLimited = true;
+          break;
+        }
+        break;
+      }
+      if (!page.medias.length) break;
+      for (const m of page.medias) {
+        const aid = String(m?.id || '');
+        const target = pendingByAid.get(aid);
+        if (!target) continue;
+        target.tid = part.tid;
+        target.tname = part.name;
+        pendingByAid.delete(aid);
+        matched++;
+        const prev = videoDetailCache.get(aid);
+        if (!prev || prev.isMainOnly || !prev.tname || prev.tname === '未知分区') {
+          cacheEntries.push([
+            aid,
+            {
+              tid: part.tid,
+              tname: part.name,
+              up: target.upper?.name || '',
+              mid: target.upper?.mid || 0,
+              bvid: target.bvid || '',
+              title: target.title || '',
+              isMainOnly: true,
+            },
+          ]);
+        }
+      }
+      onProgress?.({
+        current: matched,
+        total: targetTotal,
+        partitionName: part.name,
+        partitionIndex: i + 1,
+        partitionTotal: ordered.length,
+        rateLimited,
+      });
+      hasMore = page.hasMore && pendingByAid.size > 0;
+      pn++;
+      if (hasMore && maxDelay > 0) await randomSleep(minDelay, maxDelay);
+    }
+    if (rateLimited) break;
+    if (i + 1 < ordered.length && pendingByAid.size > 0 && maxDelay > 0) {
+      await randomSleep(minDelay, maxDelay);
+    }
+  }
+
+  if (cacheEntries.length) {
+    videoDetailCache.setMany(cacheEntries);
+  }
+  assignClassificationFields(videos, useMainZone);
+  return {
+    videos,
+    matched,
+    cached,
+    remaining: pendingByAid.size,
+    usedPartitions: true,
+    partitionCount: ordered.length,
+    rateLimited,
   };
 }
 
@@ -1903,9 +2124,9 @@ async function getFavVideos(
   };
 }
 
-async function getVideoInfo(aid) {
+async function getVideoInfo(aid, { requireSubZone = false } = {}) {
   const cached = videoDetailCache.get(aid);
-  if (cached && cached.tid && cached.tname) return cached;
+  if (cached && cached.tid && cached.tname && (!requireSubZone || !cached.isMainOnly)) return cached;
   const res = await biliGet(`https://api.bilibili.com/x/web-interface/view?aid=${encodeURIComponent(aid)}`);
   const code = Number(res?.code);
   if (code === -412 || code === -352 || code === -509) {
@@ -1924,6 +2145,7 @@ async function getVideoInfo(aid) {
     mid: d.owner?.mid || 0,
     bvid: d.bvid || '',
     title: d.title || '',
+    isMainOnly: false,
   };
   if (detail.tid && detail.tname && detail.tname !== '未知分区') {
     videoDetailCache.set(aid, detail);
@@ -1933,41 +2155,57 @@ async function getVideoInfo(aid) {
 
 async function enrichVideoDetails(
   videos,
-  { concurrency = 2, useMainZone = true, delayRange = [350, 600], controller = null, onProgress = null } = {},
+  {
+    concurrency = 2,
+    useMainZone = true,
+    delayRange = [350, 600],
+    maxFetch = Infinity,
+    controller = null,
+    onProgress = null,
+  } = {},
 ) {
   let done = 0;
   let fetched = 0;
   let cached = 0;
   let failed = 0;
+  let skippedLimit = 0;
   let rateLimited = false;
+  let limitReached = false;
   const total = videos.length;
   const [minDelay, maxDelay] = Array.isArray(delayRange) ? delayRange : [350, 600];
+  const requireSubZone = !useMainZone;
 
   await runWithConcurrency(
     videos,
     concurrency,
     async (v) => {
       v._detailFailed = false;
-      if (v.title === '已失效视频' || Number(v.attr) === 9) {
+      if (v.title === '已失效视频' || Number(v.attr) === 9 || Number(v.attr) === 1) {
         done++;
-        if (onProgress) onProgress({ current: done, total, failed, rateLimited });
+        if (onProgress) onProgress({ current: done, total, failed, rateLimited, limitReached });
         return;
       }
-      if (!v.tname || v.tname === '未知分区') {
+      const needsSubUpgrade = requireSubZone && v._zoneGranularity === 'main';
+      if (!v.tname || v.tname === '未知分区' || needsSubUpgrade) {
         const hit = videoDetailCache.get(v.id);
-        if (hit && hit.tid && hit.tname) {
+        if (hit && hit.tid && hit.tname && (!requireSubZone || !hit.isMainOnly)) {
           v.tid = hit.tid;
           v.tname = hit.tname;
+          v._zoneGranularity = hit.isMainOnly ? 'main' : 'sub';
           cached++;
         } else if (rateLimited) {
           v._detailFailed = true;
           failed++;
+        } else if (fetched >= maxFetch) {
+          limitReached = true;
+          skippedLimit++;
         } else {
           try {
-            const detail = await retryOperation(() => getVideoInfo(v.id), { retries: 1 });
+            const detail = await retryOperation(() => getVideoInfo(v.id, { requireSubZone }), { retries: 1 });
             if (detail && detail.tname) {
               v.tid = detail.tid;
               v.tname = detail.tname;
+              v._zoneGranularity = 'sub';
               fetched++;
             } else {
               v._detailFailed = true;
@@ -1984,12 +2222,12 @@ async function enrichVideoDetails(
         }
       }
       done++;
-      if (onProgress) onProgress({ current: done, total, failed, rateLimited });
+      if (onProgress) onProgress({ current: done, total, failed, rateLimited, limitReached });
     },
     controller,
   );
   assignClassificationFields(videos, useMainZone);
-  return { videos, fetched, cached, failed, rateLimited };
+  return { videos, fetched, cached, failed, skippedLimit, rateLimited, limitReached };
 }
 
 async function getVideoTags(bvid) {
@@ -2748,14 +2986,32 @@ async function deleteFolder(mediaIds) {
 }
 
 function decorateFavVideos(videos, { folderId = '', folderTitle = '', useMainZone = true } = {}) {
-  assignClassificationFields(videos, useMainZone);
-  return videos.map((v) => {
+  const hydrated = videos.map((v) => {
     const avid = String(v?.id || v?.aid || '');
     const fixed = avid ? favFixCache.get(avid) : null;
     const invalid = isInvalidVideoItem(v);
     const hidden = isHiddenVideoItem(v);
+    let tid = Number(v?.tid || 0);
+    let tname = String(v?.tname || '').trim();
+    let zoneGranularity = v?._zoneGranularity || '';
+    if (!tname || tname === '未知分区') {
+      const detail = avid ? videoDetailCache.get(avid) : null;
+      if (detail?.tname && detail.tname !== '未知分区') {
+        tid = Number(detail.tid || tid || 0);
+        tname = detail.tname;
+        zoneGranularity = detail.isMainOnly ? 'main' : 'sub';
+      } else if (tid > 0) {
+        tname = getZoneNameByTid(tid);
+      } else if (fixed?.tid) {
+        tid = Number(fixed.tid);
+        tname = getZoneNameByTid(tid);
+      }
+    }
     return {
       ...v,
+      tid,
+      tname,
+      _zoneGranularity: zoneGranularity,
       _avid: avid,
       _sourceFid: String(folderId || v._sourceFid || ''),
       _folderTitle: folderTitle || v._folderTitle || '',
@@ -2770,6 +3026,8 @@ function decorateFavVideos(videos, { folderId = '', folderTitle = '', useMainZon
           : (fixed?.author || v.upper?.name || '未知UP主'),
     };
   });
+  assignClassificationFields(hydrated, useMainZone);
+  return hydrated;
 }
 
 function filterFavVideos(videos, filters = {}) {
@@ -4434,6 +4692,8 @@ const ICONS = {
   globe: `<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>`,
   copy: `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>`,
   folder: `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>`,
+  edit: `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z"/></svg>`,
+  filter: `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg>`,
 };
 
 
@@ -4503,12 +4763,14 @@ const BSM_STYLES = `
 
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
   color: var(--bsm-text);
+  color-scheme: light;
   font-size: 13px;
   line-height: 1.5;
   box-sizing: border-box;
 }
 
 .bsm-root[data-theme="dark"] {
+  color-scheme: dark;
   --bsm-bg: #121316;
   --bsm-surface: #1B1D22;
   --bsm-surface-2: #24272F;
@@ -4578,7 +4840,7 @@ const BSM_STYLES = `
   border-radius: 16px;
   box-shadow: var(--bsm-shadow);
   display: grid;
-  grid-template-columns: 210px 1fr;
+  grid-template-columns: 176px 1fr;
   overflow: hidden;
   position: relative;
 }
@@ -4734,12 +4996,6 @@ const BSM_STYLES = `
 }
 
 /* Integrated flush workbench zones */
-.bsm-classifier-tabs.bsm-view-toolbar {
-  flex-direction: row;
-  flex-wrap: wrap;
-  border-radius: 0;
-  background: var(--bsm-surface);
-}
 .bsm-view-toolbar {
   max-height: 42%;
   overflow: auto;
@@ -6019,6 +6275,559 @@ const BSM_STYLES = `
   color: var(--bsm-pink);
   font-weight: 600;
 }
+
+/* ==================== Redesigned Workbench Spatial System ==================== */
+.bsm-topbar-tabs {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+}
+.bsm-topbar-seg {
+  padding: 2px;
+  border-radius: 9px;
+  gap: 2px;
+}
+.bsm-topbar-seg .bsm-tab {
+  padding: 4px 11px;
+  font-size: 12px;
+  border-radius: 7px;
+  transition: background 0.14s, color 0.14s, box-shadow 0.14s;
+}
+.bsm-topbar-seg .bsm-tab:hover:not(.active) {
+  color: var(--bsm-text);
+}
+
+.bsm-subview {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+/* Split list view (inner folder/group rail + main content) */
+.bsm-split-view {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 216px minmax(0, 1fr);
+  overflow: hidden;
+  background: var(--bsm-bg);
+}
+
+.bsm-rail {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--bsm-surface);
+  border-right: 1px solid var(--bsm-border);
+  overflow: hidden;
+}
+.bsm-rail-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 10px 10px 8px 12px;
+  border-bottom: 1px solid var(--bsm-border);
+  flex-shrink: 0;
+}
+.bsm-rail-title {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--bsm-text-2);
+  letter-spacing: 0.02em;
+}
+.bsm-rail-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+.bsm-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--bsm-text-2);
+  cursor: pointer;
+  transition: background 0.12s, color 0.12s, border-color 0.12s;
+}
+.bsm-icon-btn:hover:not(:disabled) {
+  background: var(--bsm-surface-2);
+  color: var(--bsm-text);
+}
+.bsm-icon-btn.is-danger:hover:not(:disabled) {
+  background: var(--bsm-red-soft);
+  color: var(--bsm-red);
+}
+.bsm-icon-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.bsm-rail-uid-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--bsm-border);
+  background: var(--bsm-surface-2);
+  flex-shrink: 0;
+}
+.bsm-rail-uid-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--bsm-text-2);
+}
+.bsm-rail-uid-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+  color: var(--bsm-text);
+}
+.bsm-rail-uid-bar.is-other .bsm-rail-uid-label {
+  color: var(--bsm-blue);
+}
+.bsm-rail-uid-editor {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.bsm-rail-uid-editor .bsm-input {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 7px;
+  font-size: 12px;
+}
+
+.bsm-rail-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.bsm-rail-divider {
+  height: 1px;
+  margin: 5px 6px;
+  background: var(--bsm-border);
+  flex-shrink: 0;
+}
+.bsm-rail-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--bsm-text-2);
+  font-size: 12.5px;
+  cursor: pointer;
+  transition: background 0.12s, color 0.12s, border-color 0.12s;
+  user-select: none;
+}
+.bsm-rail-item:hover {
+  background: var(--bsm-surface-2);
+  color: var(--bsm-text);
+}
+.bsm-rail-item.active {
+  background: var(--bsm-pink-soft);
+  border-color: rgba(251, 114, 153, 0.28);
+  color: var(--bsm-pink);
+  font-weight: 600;
+}
+.bsm-rail-item-btn {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.bsm-rail-item-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bsm-rail-item-lock {
+  display: inline-flex;
+  align-items: center;
+  opacity: 0.7;
+  flex-shrink: 0;
+}
+.bsm-rail-item-count {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--bsm-text-3);
+  flex-shrink: 0;
+}
+.bsm-rail-item.active .bsm-rail-item-count {
+  color: var(--bsm-pink);
+  opacity: 0.85;
+}
+.bsm-rail-item-actions {
+  display: none;
+  align-items: center;
+  gap: 1px;
+  flex-shrink: 0;
+}
+.bsm-rail-item:hover .bsm-rail-item-actions,
+.bsm-rail-item:focus-within .bsm-rail-item-actions,
+.bsm-rail-item.active .bsm-rail-item-actions {
+  display: inline-flex;
+}
+.bsm-rail-item:hover .bsm-rail-item-count,
+.bsm-rail-item:focus-within .bsm-rail-item-count,
+.bsm-rail-item.active .bsm-rail-item-count {
+  display: none;
+}
+.bsm-rail-item.no-actions:hover .bsm-rail-item-count,
+.bsm-rail-item.no-actions:focus-within .bsm-rail-item-count,
+.bsm-rail-item.no-actions.active .bsm-rail-item-count {
+  display: inline;
+}
+.bsm-rail-item-actions .bsm-icon-btn {
+  width: 22px;
+  height: 22px;
+}
+
+/* Right content column of split view */
+.bsm-split-main {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--bsm-surface);
+}
+.bsm-filter-bar {
+  flex-shrink: 0;
+  padding: 9px 16px;
+  background: var(--bsm-surface);
+  border-bottom: 1px solid var(--bsm-border);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.bsm-filter-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+.bsm-filter-row .bsm-search-input {
+  flex: 1 1 190px;
+  min-width: 150px;
+}
+.bsm-advanced-filters {
+  padding-top: 6px;
+  border-top: 1px dashed var(--bsm-border);
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+.bsm-filter-toggle {
+  position: relative;
+}
+.bsm-filter-toggle.has-active::after {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--bsm-pink);
+  margin-left: 2px;
+}
+.bsm-layout-toggle {
+  display: inline-flex;
+  background: var(--bsm-surface-2);
+  border: 1px solid var(--bsm-border);
+  border-radius: 8px;
+  padding: 2px;
+  gap: 2px;
+}
+.bsm-layout-toggle button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 26px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--bsm-text-2);
+  cursor: pointer;
+}
+.bsm-layout-toggle button.active {
+  background: var(--bsm-surface);
+  color: var(--bsm-pink);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+}
+
+/* Compact selection + stats utility subbar */
+.bsm-list-subbar {
+  flex-shrink: 0;
+  padding: 6px 16px;
+  background: var(--bsm-bg);
+  border-bottom: 1px solid var(--bsm-border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  font-size: 12px;
+}
+.bsm-list-subbar-left {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.bsm-list-subbar-stats {
+  color: var(--bsm-text-3);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.bsm-inline-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--bsm-text-2);
+  cursor: pointer;
+  user-select: none;
+}
+
+/* Contextual bottom dock (only shown when selection > 0) */
+.bsm-view-dock.bsm-dock-contextual {
+  background: var(--bsm-surface);
+  border-top: 1px solid var(--bsm-pink);
+  box-shadow: 0 -6px 20px rgba(0, 0, 0, 0.08);
+  padding: 8px 16px;
+}
+.bsm-root[data-theme="dark"] .bsm-view-dock.bsm-dock-contextual {
+  box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.35);
+}
+
+/* 2-column stepped card layout for AI Grouping & Zone Classification */
+.bsm-panel-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 16px 20px 24px;
+  background: var(--bsm-bg);
+}
+.bsm-context-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 14px;
+  margin-bottom: 14px;
+  border-radius: 10px;
+  border: 1px solid rgba(0, 174, 236, 0.3);
+  background: var(--bsm-blue-soft);
+  color: var(--bsm-text);
+  font-size: 12.5px;
+}
+.bsm-step-grid {
+  display: grid;
+  grid-template-columns: minmax(310px, 4fr) minmax(0, 6fr);
+  gap: 16px;
+  align-items: start;
+}
+.bsm-step-grid.is-zone {
+  grid-template-columns: minmax(0, 6fr) minmax(300px, 4fr);
+}
+.bsm-step-card {
+  background: var(--bsm-surface);
+  border: 1px solid var(--bsm-border);
+  border-radius: 12px;
+  padding: 16px 18px;
+  box-shadow: var(--bsm-card-shadow);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.bsm-step-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--bsm-border);
+}
+.bsm-step-badge {
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  background: var(--bsm-pink-soft);
+  color: var(--bsm-pink);
+  font-size: 12px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.bsm-step-badge.is-blue {
+  background: var(--bsm-blue-soft);
+  color: var(--bsm-blue);
+}
+.bsm-step-title {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--bsm-text);
+}
+.bsm-step-desc {
+  font-size: 12px;
+  color: var(--bsm-text-3);
+  margin-top: 1px;
+}
+.bsm-step-divider {
+  height: 1px;
+  background: var(--bsm-border);
+  margin: 2px 0;
+}
+.bsm-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 12px;
+}
+.bsm-form-grid .bsm-field {
+  min-width: 0;
+}
+.bsm-form-grid .bsm-select,
+.bsm-form-grid .bsm-input {
+  width: 100%;
+}
+
+/* Themed JSON file dropzone */
+.bsm-file-dropzone {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1.5px dashed var(--bsm-border);
+  background: var(--bsm-surface-2);
+  transition: border-color 0.15s, background 0.15s;
+}
+.bsm-file-dropzone-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.bsm-file-dropzone-hint {
+  font-size: 12px;
+  color: var(--bsm-text-3);
+}
+.bsm-file-dropzone .bsm-textarea {
+  background: var(--bsm-surface);
+  min-height: 140px;
+}
+.bsm-export-fallback {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: var(--bsm-surface-2);
+  border: 1px solid var(--bsm-border);
+  font-size: 12px;
+  color: var(--bsm-text-2);
+}
+.bsm-result-box {
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--bsm-border);
+  background: var(--bsm-surface-2);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.bsm-result-box h4 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 700;
+}
+.bsm-muted {
+  color: var(--bsm-text-3);
+}
+
+@media (max-width: 960px) {
+  .bsm-root .bsm-step-grid,
+  .bsm-root .bsm-step-grid.is-zone {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 900px) {
+  .bsm-root .bsm-split-view {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  .bsm-root .bsm-rail {
+    border-right: none;
+    border-bottom: 1px solid var(--bsm-border);
+    max-height: 148px;
+  }
+  .bsm-root .bsm-rail-list {
+    flex-direction: row;
+    overflow-x: auto;
+    overflow-y: hidden;
+    padding: 6px 10px;
+    gap: 6px;
+  }
+  .bsm-root .bsm-rail-divider {
+    width: 1px;
+    height: auto;
+    margin: 2px 2px;
+  }
+  .bsm-root .bsm-rail-item {
+    flex: 0 0 auto;
+    max-width: 220px;
+  }
+  .bsm-root .bsm-topbar {
+    height: auto;
+    min-height: 52px;
+    flex-wrap: wrap;
+    padding: 7px 14px;
+    gap: 6px;
+  }
+  .bsm-root .bsm-topbar-left {
+    flex-wrap: wrap;
+  }
+}
+
+@media (max-width: 560px) {
+  .bsm-root .bsm-form-grid {
+    grid-template-columns: 1fr;
+  }
+}
 `;
 
 function injectBsmStyles() {
@@ -6446,6 +7255,97 @@ function bindAutoLoadMore(button, onLoadMore) {
   );
   observer.observe(button);
   return observer;
+}
+
+function createSegmentedTabs({ ariaLabel = '切换视图', tabs = [], active = '', onChange = null }) {
+  const wrap = document.createElement('div');
+  wrap.className = 'bsm-tabs bsm-topbar-seg';
+  wrap.setAttribute('aria-label', ariaLabel);
+  const buttons = new Map();
+  let current = tabs.some((t) => t.id === active) ? active : (tabs[0]?.id || '');
+
+  const syncDom = () => {
+    for (const [id, btn] of buttons) {
+      const isActive = id === current;
+      btn.classList.toggle('active', isActive);
+      btn.setAttribute('aria-pressed', String(isActive));
+    }
+  };
+
+  const setActive = (tabId, { silent = false } = {}) => {
+    if (!buttons.has(tabId)) return false;
+    const changed = tabId !== current;
+    current = tabId;
+    syncDom();
+    if (!silent && changed) onChange?.(tabId);
+    return true;
+  };
+
+  for (const tab of tabs) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'bsm-tab';
+    btn.dataset.subtab = tab.id;
+    btn.textContent = tab.label;
+    btn.addEventListener('click', () => setActive(tab.id));
+    buttons.set(tab.id, btn);
+    wrap.appendChild(btn);
+  }
+  syncDom();
+  return {
+    el: wrap,
+    setActive,
+    getActive: () => current,
+  };
+}
+
+function bindJsonDropInput({ view, dropZone, textarea, fileInput, triggerBtn, fileLabelEl = null, onTextLoaded = null }) {
+  const loadFile = (file) => {
+    if (!file) return;
+    if (!/\.json$/i.test(file.name)) {
+      showToast('请选择 .json 文件', 'warn');
+      return;
+    }
+    const runner = async () => {
+      const text = await file.text();
+      textarea.value = text;
+      if (fileLabelEl) fileLabelEl.textContent = `已载入：${file.name}`;
+      textarea.dispatchEvent(new Event('input'));
+      onTextLoaded?.(text, file.name);
+    };
+    if (view) void runWorkbenchTask(view, runner);
+    else void runner();
+  };
+
+  if (triggerBtn && fileInput) {
+    triggerBtn.addEventListener('click', () => fileInput.click());
+  }
+  if (fileInput) {
+    fileInput.addEventListener('change', () => {
+      const file = fileInput.files?.[0];
+      fileInput.value = '';
+      if (file) loadFile(file);
+    });
+  }
+  const targets = [dropZone, textarea].filter(Boolean);
+  for (const target of targets) {
+    target.addEventListener('dragover', (event) => {
+      if (!event.dataTransfer?.types?.includes('Files')) return;
+      event.preventDefault();
+      (dropZone || target).classList.add('bsm-drop-active');
+    });
+    target.addEventListener('dragleave', (event) => {
+      if (dropZone && dropZone.contains(event.relatedTarget)) return;
+      (dropZone || target).classList.remove('bsm-drop-active');
+    });
+    target.addEventListener('drop', (event) => {
+      (dropZone || target).classList.remove('bsm-drop-active');
+      const file = event.dataTransfer?.files?.[0];
+      if (!file) return;
+      event.preventDefault();
+      loadFile(file);
+    });
+  }
 }
 
 function setWorkbenchOptions(select, options, placeholder = '请选择') {
@@ -9467,6 +10367,424 @@ function stopNativeFavPager() {
 }
 
 
+  // ==================== ui/views/follow-ai-panel.js ====================
+function mountFollowAiPanel(panel, { view, getOwner, getPendingInitialTask, onSelfFollowMutated }) {
+  panel.innerHTML = `
+    <div class="bsm-panel-scroll">
+      <div class="bsm-context-banner" data-other-uid-banner hidden></div>
+      <div class="bsm-step-grid">
+        <section class="bsm-step-card">
+          <div class="bsm-step-header">
+            <span class="bsm-step-badge">1</span>
+            <div>
+              <div class="bsm-step-title">导出关注与 AI 提示词</div>
+              <div class="bsm-step-desc">导出当前账号的关注清单并复制提示词，交给 AI 生成分组方案</div>
+            </div>
+          </div>
+          <label class="bsm-field">
+            <span>导出范围</span>
+            <select class="bsm-select" data-follow-scope aria-label="关注 AI 导出范围">
+              <option value="all">正在读取关注列表...</option>
+            </select>
+          </label>
+          <div class="bsm-muted" style="font-size:12px;" data-follow-status role="status"></div>
+          <label class="bsm-inline-check">
+            <input type="checkbox" data-follow-extended>
+            附带 UP 主投稿分区、最近投稿与动态活跃时间（带 7 天缓存）
+          </label>
+          <label class="bsm-field">
+            <span>本次补全上限（留空或 0 表示不限，首次建议 30~50 防风控）</span>
+            <input class="bsm-input" type="number" min="0" placeholder="不限" data-follow-extend-limit disabled>
+          </label>
+          <div class="bsm-row bsm-wrap">
+            <button type="button" class="bsm-btn bsm-btn-blue" data-follow-export-csv>${ICONS.download} 导出 CSV</button>
+            <button type="button" class="bsm-btn" data-follow-export-json>${ICONS.download} 导出 JSON</button>
+          </div>
+          <div class="bsm-step-divider"></div>
+          <div class="bsm-row bsm-wrap">
+            <button type="button" class="bsm-btn" data-follow-copy-prompt>${ICONS.copy} 复制 AI 提示词</button>
+            <button type="button" class="bsm-btn bsm-btn-ghost" data-follow-refresh>${ICONS.refresh} 刷新关注数据</button>
+          </div>
+          <div class="bsm-export-fallback" data-follow-export-output hidden>
+            <span data-follow-export-info role="status"></span>
+            <div class="bsm-row bsm-wrap">
+              <a class="bsm-btn bsm-btn-sm bsm-btn-blue" data-follow-manual-download rel="noopener">手动下载文件</a>
+              <button type="button" class="bsm-btn bsm-btn-sm" data-follow-copy-content>复制全部内容</button>
+            </div>
+          </div>
+        </section>
+
+        <section class="bsm-step-card">
+          <div class="bsm-step-header">
+            <span class="bsm-step-badge is-blue">2</span>
+            <div>
+              <div class="bsm-step-title">导入关注分组 JSON</div>
+              <div class="bsm-step-desc">支持多分组聚合不覆盖，缺失的自定义分组将自动新建</div>
+            </div>
+          </div>
+          <div class="bsm-file-dropzone" data-follow-dropzone>
+            <div class="bsm-file-dropzone-row">
+              <div class="bsm-row">
+                <button type="button" class="bsm-btn bsm-btn-sm" data-follow-pick-file>${ICONS.upload} 选择 JSON 文件</button>
+                <span class="bsm-file-dropzone-hint" data-follow-file-label>或将 .json 文件拖入此处 / 直接粘贴</span>
+              </div>
+              <input type="file" accept=".json,application/json" data-follow-file hidden>
+            </div>
+            <textarea rows="7" class="bsm-textarea" data-follow-plan placeholder="粘贴 AI 生成的关注分组 JSON，或拖入 .json 文件..." spellcheck="false"></textarea>
+          </div>
+          <div class="bsm-row bsm-wrap">
+            <label>写入方式 <select class="bsm-select" data-follow-mode>
+              <option value="move">覆盖原分组（移动）</option>
+              <option value="copy">保留原分组（追加/复制）</option>
+            </select></label>
+            <button type="button" class="bsm-btn bsm-btn-blue" data-follow-preview>预览分组</button>
+            <button type="button" class="bsm-btn bsm-btn-primary" data-follow-apply disabled>确认导入</button>
+          </div>
+          <div class="bsm-import-report" data-follow-summary role="status"></div>
+          <section class="bsm-result-box" data-follow-result hidden>
+            <h4>关注分组导入结果</h4>
+            <div data-follow-result-text role="status" aria-live="polite"></div>
+            <details data-follow-errors hidden><summary>查看错误详情</summary><ul></ul></details>
+            <div class="bsm-row bsm-wrap">
+              <button type="button" class="bsm-btn bsm-btn-sm" data-follow-download>下载未导入 JSON</button>
+              <button type="button" class="bsm-btn bsm-btn-sm bsm-btn-primary" data-follow-retry>重试未导入分组</button>
+            </div>
+          </section>
+        </section>
+      </div>
+    </div>
+  `;
+
+  const el = (key) => panel.querySelector('[data-' + key + ']');
+  const followScope = el('follow-scope');
+  const followPlanInput = el('follow-plan');
+  const followModeSelect = el('follow-mode');
+  const followExtendedCheck = el('follow-extended');
+  const followExtendLimit = el('follow-extend-limit');
+  const followExportOutput = el('follow-export-output');
+  const followExportInfo = el('follow-export-info');
+  const followManualDownload = el('follow-manual-download');
+  const followCopyContent = el('follow-copy-content');
+  const otherBanner = el('other-uid-banner');
+
+  let owner = '';
+  let followModel = null;
+  let followPreview = null;
+  let followLastResult = null;
+  let lastFollowExportBlobUrl = '';
+  let lastFollowExportContent = '';
+
+  const followQueueKey = () => 'bsm:follow-ai-import:pending:' + owner;
+
+  function runPanelTask(label, task) {
+    const controller = createPauseController();
+    const progress = createProgressPanel(label, controller);
+    return runWorkbenchTask(view, () => task(controller, progress), { progress });
+  }
+
+  followManualDownload.addEventListener('click', (e) => e.stopPropagation());
+  followCopyContent.onclick = async () => {
+    if (!lastFollowExportContent) return;
+    if (await copyToClipboard(lastFollowExportContent)) {
+      showToast('已复制导出内容到剪贴板，可直接粘贴给 AI', 'success');
+    } else {
+      showToast('复制失败，请点击「手动下载文件」', 'error');
+    }
+  };
+
+  function setLastFollowExportFile(filename, content, mime, count) {
+    if (lastFollowExportBlobUrl) URL.revokeObjectURL(lastFollowExportBlobUrl);
+    const blob = new Blob([content], { type: mime });
+    lastFollowExportBlobUrl = URL.createObjectURL(blob);
+    lastFollowExportContent = content;
+    followManualDownload.href = lastFollowExportBlobUrl;
+    followManualDownload.download = filename;
+    const kb = (blob.size / 1024).toFixed(1);
+    followExportInfo.textContent = `已生成：${filename}（${kb} KB，共 ${count} 人，若未自动下载请点下方按钮）`;
+    followExportOutput.hidden = false;
+  }
+
+  followExtendedCheck.onchange = () => {
+    followExtendLimit.disabled = !followExtendedCheck.checked;
+  };
+
+  function clearFollowPreview() {
+    followPreview = null;
+    el('follow-apply').disabled = true;
+    el('follow-summary').textContent = '';
+  }
+
+  function populateFollowScopeOptions(data) {
+    const all = data.followings || [];
+    const currentScope = followScope.value || 'all';
+    const ungroupedCount = filterFollowingsByScope(all, 'ungrouped').length;
+    const specialCount = filterFollowingsByScope(all, 'special').length;
+    const whisperCount = filterFollowingsByScope(all, 'whisper').length;
+    const customGroups = (data.groups || []).filter((g) => Number(g.tagid) > 0);
+    const entries = [
+      [`全部关注（${all.length}）`, 'all'],
+      [`仅未分组（${ungroupedCount}）`, 'ungrouped'],
+      [`特别关注（${specialCount}）`, 'special'],
+      [`悄悄关注（${whisperCount}）`, 'whisper'],
+      ...customGroups.map((g) => {
+        const cnt = filterFollowingsByScope(all, String(g.tagid)).length;
+        return [`${g.name}（${cnt}）`, String(g.tagid)];
+      }),
+    ];
+    followScope.replaceChildren(...entries.map(([label, value]) => new Option(label, value)));
+    followScope.value = entries.some(([, value]) => value === currentScope) ? currentScope : 'all';
+    el('follow-status').textContent = `当前账号 UID ${data.uid} · 已加载 ${all.length} 位关注，${customGroups.length} 个自定义分组${data.fromCache ? '（缓存）' : ''}`;
+  }
+
+  function renderFollowResult() {
+    el('follow-result').hidden = !followLastResult;
+    if (!followLastResult) return;
+    const { updated, skippedUnfollowed, failed, createdGroups = [], cancelled, errors = [] } = followLastResult;
+    const createdText = createdGroups.length ? `，新建分组 ${createdGroups.length} 个（${createdGroups.join('、')}）` : '';
+    el('follow-result-text').textContent =
+      (cancelled ? '已中止。' : '') +
+      `已更新 ${updated} 位 UP 主分组${createdText}，跳过未关注 ${skippedUnfollowed} 人，待重试 ${failed} 人。`;
+    el('follow-download').hidden = !failed;
+    el('follow-retry').hidden = !failed;
+    const details = el('follow-errors');
+    details.hidden = !errors.length;
+    details.querySelector('ul').replaceChildren(...errors.map(({ group, message }) => {
+      const li = document.createElement('li');
+      li.textContent = group ? group + '：' + message : message;
+      return li;
+    }));
+  }
+
+  function syncSelfModel(data) {
+    if (!data?.isSelf || !data.uid) return;
+    owner = String(data.uid);
+    followModel = data;
+    followLastResult = gmStore.get(followQueueKey(), followLastResult);
+    populateFollowScopeOptions(followModel);
+    renderFollowResult();
+  }
+
+  function setViewingContext({ isSelf, viewingUid, selfUid }) {
+    const showNotice = Boolean(!isSelf && viewingUid);
+    otherBanner.hidden = !showNotice;
+    if (showNotice) {
+      const targetSelf = selfUid || owner || '当前登录账号';
+      otherBanner.textContent = `当前关注列表正在查看他人空间（UID ${viewingUid}）。AI 分组固定操作本人账号（${targetSelf}），不会改变列表页的浏览对象。`;
+    }
+  }
+
+  async function ensureFollowModel(controller, progress, force = false) {
+    const mid = String(await getOwner());
+    owner = mid;
+    followLastResult = gmStore.get(followQueueKey(), followLastResult);
+    renderFollowResult();
+    if (!force && followModel && String(followModel.uid) === mid) {
+      populateFollowScopeOptions(followModel);
+      return followModel;
+    }
+    followModel = await loadFollowings({
+      uid: mid,
+      force,
+      controller,
+      onProgress: ({ current, total }) => progress?.update(`读取本人关注 ${current}/${total}`, current, total),
+    });
+    populateFollowScopeOptions(followModel);
+    return followModel;
+  }
+
+  function ensureLoaded() {
+    if (followModel) return;
+    const startInit = () => {
+      if (!followModel) {
+        void runPanelTask('读取关注列表', (controller, progress) => ensureFollowModel(controller, progress, false));
+      }
+    };
+    const pendingTask = getPendingInitialTask?.();
+    if (view.dataset.busy && pendingTask) {
+      void pendingTask.finally(startInit);
+    } else {
+      startInit();
+    }
+  }
+
+  async function runFollowExport(format, controller, progress) {
+    const data = await ensureFollowModel(controller, progress, false);
+    const scope = followScope.value || 'all';
+    const targetUsers = filterFollowingsByScope(data.followings, scope);
+    if (!targetUsers.length) throw new Error('当前导出范围内没有关注 UP 主');
+
+    let extendedMap = new Map();
+    let enrichInfo = null;
+    if (followExtendedCheck.checked) {
+      const rawLimit = Number(followExtendLimit.value);
+      const maxFetch = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.floor(rawLimit) : Infinity;
+      enrichInfo = await enrichFollowingsForExport(targetUsers, {
+        concurrency: 1,
+        delayRange: [800, 1500],
+        maxFetch,
+        maxConsecutiveFailures: 3,
+        includeDynamic: true,
+        requireActivity: true,
+        controller,
+        onProgress: ({ current, total, cached, fetched, failed, stopReason }) => {
+          const suffix = stopReason === 'rate_limit'
+            ? '（已触发限流并熔断）'
+            : stopReason === 'consecutive_failures'
+              ? '（连续失败已熔断）'
+              : stopReason === 'limit_reached'
+                ? '（已达本次补全上限）'
+                : (failed ? `，失败 ${failed}` : '');
+          progress.update(`读取 UP 主投稿信息 ${current}/${total}（缓存 ${cached}，新抓取 ${fetched}）${suffix}`, current, total);
+        },
+      });
+      extendedMap = enrichInfo.extendedMap;
+    }
+
+    await controller.waitIfPaused();
+    const scopeSuffix = scope === 'all' ? 'all' : scope;
+    let filename = '';
+    let content = '';
+    let mime = '';
+    if (format === 'csv') {
+      filename = `bilibili_followings_${scopeSuffix}.csv`;
+      content = '\uFEFF' + buildFollowingsAiCSV(targetUsers, data.tagMap, extendedMap);
+      mime = 'text/csv;charset=utf-8';
+    } else {
+      filename = `bilibili_followings_${scopeSuffix}.json`;
+      const jsonObj = buildFollowingsAiJSON(targetUsers, data.tagMap, extendedMap, { uid: data.uid, scope });
+      content = JSON.stringify(jsonObj, null, 2);
+      mime = 'application/json;charset=utf-8';
+    }
+    setLastFollowExportFile(filename, content, mime, targetUsers.length);
+    downloadTextFile(filename, content, mime);
+
+    if (enrichInfo?.stopReason === 'rate_limit') {
+      showToast(`触发 B 站限流已自动熔断并生成 ${filename}（新补全 ${enrichInfo.fetched} 人，缓存 ${enrichInfo.cached} 人，剩余 ${enrichInfo.remainingUncached} 人稍后可继续导出补全）`, 'warn', 6000);
+    } else if (enrichInfo?.stopReason === 'consecutive_failures') {
+      showToast(`连续请求失败已自动熔断并生成 ${filename}（新补全 ${enrichInfo.fetched} 人，缓存 ${enrichInfo.cached} 人，剩余 ${enrichInfo.remainingUncached} 人稍后可重试）`, 'warn', 6000);
+    } else if (enrichInfo?.stopReason === 'limit_reached') {
+      showToast(`已生成 ${filename}（共 ${targetUsers.length} 人，本次补全 ${enrichInfo.fetched} 人，缓存 ${enrichInfo.cached} 人，剩余 ${enrichInfo.remainingUncached} 人下次导出自动续传）`, 'success', 5500);
+    } else {
+      showToast(`已导出 ${targetUsers.length} 位关注 UP 主 → ${filename}`, 'success', 4500);
+    }
+  }
+
+  el('follow-refresh').onclick = () => runPanelTask('刷新关注数据', async (controller, progress) => {
+    clearFollowPreview();
+    const fresh = await ensureFollowModel(controller, progress, true);
+    onSelfFollowMutated?.(fresh);
+    showToast('已刷新关注列表与分组', 'success');
+  });
+  el('follow-export-csv').onclick = () => runPanelTask('导出关注 CSV', (controller, progress) => runFollowExport('csv', controller, progress));
+  el('follow-export-json').onclick = () => runPanelTask('导出关注 JSON', (controller, progress) => runFollowExport('json', controller, progress));
+  el('follow-copy-prompt').onclick = async () => {
+    const existingNames = (followModel?.groups || []).filter((g) => Number(g.tagid) > 0).map((g) => g.name);
+    if (await copyToClipboard(buildFollowAiGroupingPrompt(existingNames))) {
+      showToast('已复制关注 AI 分组提示词', 'success');
+    } else {
+      showToast('复制失败，请检查剪贴板权限', 'error');
+    }
+  };
+
+  followPlanInput.oninput = clearFollowPreview;
+  followModeSelect.onchange = clearFollowPreview;
+  bindJsonDropInput({
+    view,
+    dropZone: el('follow-dropzone'),
+    textarea: followPlanInput,
+    fileInput: el('follow-file'),
+    triggerBtn: el('follow-pick-file'),
+    fileLabelEl: el('follow-file-label'),
+    onTextLoaded: () => {
+      clearFollowPreview();
+      el('follow-apply').disabled = !followPreview;
+    },
+  });
+
+  el('follow-preview').onclick = () => runPanelTask('预览关注分组', async (controller, progress) => {
+    clearFollowPreview();
+    const data = await ensureFollowModel(controller, progress, false);
+    const plan = JSON.parse(followPlanInput.value.replace(/^\uFEFF/, '').trim());
+    if (plan.mode === 'move' || plan.mode === 'copy') followModeSelect.value = plan.mode;
+    const { groups, invalidUidCount } = validateFollowGroupingPlan(plan);
+    const prepared = prepareFollowGroupingPlan(groups, data.followings, data.groups);
+
+    const lines = prepared.groups.map((g) => {
+      const tag = g.exists ? '复用分组' : '新建分组';
+      const skip = g.unfollowedUids.length ? `，未关注跳过 ${g.unfollowedUids.length} 人` : '';
+      return `${g.name}（${tag}）：匹配 ${g.matchedUids.length} 人${skip}`;
+    });
+    if (prepared.multiGroupUserCount > 0) {
+      lines.push(`其中 ${prepared.multiGroupUserCount} 位 UP 主归属多个分组，将合并一次性写入避免覆盖。`);
+    }
+    if (prepared.unfollowedUids.length > 0) {
+      lines.push(`共 ${prepared.unfollowedUids.length} 个 UID 当前未关注，将自动跳过。`);
+    }
+    if (invalidUidCount > 0) {
+      lines.push(`跳过 ${invalidUidCount} 个格式无效的 UID。`);
+    }
+    if (prepared.newGroupNames.length > 0) {
+      lines.push(`将新建 ${prepared.newGroupNames.length} 个分组（导入后自定义分组共 ${prepared.totalCustomGroupsAfter} 个）。`);
+    }
+    el('follow-summary').textContent = lines.join('\n') || '方案中没有可写入的关注分组。';
+    if (prepared.matchedUserCount > 0) {
+      followPreview = { prepared, mode: followModeSelect.value };
+      el('follow-apply').disabled = false;
+    }
+  }).then(() => { el('follow-apply').disabled = !followPreview; });
+
+  async function executeFollowImport(prepared, mode, controller, progress) {
+    const result = await applyFollowGroupingPlan(prepared, {
+      mode,
+      controller,
+      onProgress: ({ current, total }) => progress.update(`写入关注分组 ${current}/${total}`, current, total),
+    });
+    followLastResult = result;
+    if (result.failed) gmStore.set(followQueueKey(), result);
+    else gmStore.del(followQueueKey());
+    renderFollowResult();
+    const fresh = await ensureFollowModel(controller, progress, true);
+    onSelfFollowMutated?.(fresh);
+  }
+
+  el('follow-apply').onclick = () => runPanelTask('导入关注分组', async (controller, progress) => {
+    if (!followPreview) return;
+    const modeLabel = followPreview.mode === 'copy' ? '保留原分组并追加到新分组' : '覆盖原分组（移动）';
+    const ok = await confirmDialog(
+      '确认导入关注分组',
+      `将按「${modeLabel}」更新 ${followPreview.prepared.matchedUserCount} 位 UP 主的分组${followPreview.prepared.newGroupNames.length ? `，并新建 ${followPreview.prepared.newGroupNames.length} 个分组` : ''}。`,
+      { confirmText: '开始导入' },
+    );
+    if (!ok) return;
+    await executeFollowImport(followPreview.prepared, followPreview.mode, controller, progress);
+    clearFollowPreview();
+  });
+
+  el('follow-retry').onclick = () => runPanelTask('重试未导入关注分组', async (controller, progress) => {
+    followLastResult = gmStore.get(followQueueKey(), followLastResult);
+    if (!followLastResult?.failed || !followLastResult?.retryPlan?.groups?.length) {
+      renderFollowResult();
+      return;
+    }
+    const data = await ensureFollowModel(controller, progress, true);
+    const { groups } = validateFollowGroupingPlan(followLastResult.retryPlan);
+    const prepared = prepareFollowGroupingPlan(groups, data.followings, data.groups);
+    await executeFollowImport(prepared, followLastResult.retryPlan.mode || 'move', controller, progress);
+  });
+
+  el('follow-download').onclick = () => {
+    if (!followLastResult?.failed || !followLastResult?.retryPlan) return;
+    downloadTextFile(
+      'bilibili_未导入关注分组.json',
+      JSON.stringify(followLastResult.retryPlan, null, 2),
+      'application/json;charset=utf-8',
+    );
+  };
+
+  return { syncSelfModel, setViewingContext, ensureLoaded };
+}
+
+
   // ==================== ui/views/follow-view.js ====================
 function createSpaceLink(mid) {
   const link = document.createElement('a');
@@ -9476,86 +10794,120 @@ function createSpaceLink(mid) {
   return link;
 }
 
-function mountFollowView(view, { openView, setHeaderActions } = {}) {
+function mountFollowView(view, { getOwner, setHeaderTabs, setHeaderActions, setHeaderStatus } = {}) {
   view.innerHTML = `
-    <div class="bsm-view-toolbar">
-      <div class="bsm-row bsm-wrap">
-        <label>空间 UID <input class="bsm-input" inputmode="numeric" data-uid></label>
-        <button type="button" class="bsm-btn bsm-btn-primary" data-load>读取关注列表</button>
-        <span data-count role="status"></span>
-      </div>
-      <div class="bsm-row bsm-wrap">
-        <input type="search" class="bsm-input" data-filter="includeKeyword" placeholder="搜索昵称、UID、签名" aria-label="搜索关注">
-        <label>筛选分组 <select class="bsm-select" data-group-filter aria-label="按分组筛选"></select></label>
-        <label>活跃度 <select class="bsm-select" data-activity-filter aria-label="按沉寂时间筛选">
-          <option value="all">全部活跃度</option>
-          <option value="gte_1m">超过 1 个月无动作（含更久）</option>
-          <option value="gte_3m">超过 3 个月无动作（含更久）</option>
-          <option value="gte_6m">超过 6 个月无动作（含更久）</option>
-          <option value="gte_1y">超过 1 年无动作（含更久）</option>
-          <option value="gte_2y">超过 2 年无动作</option>
-          <option value="no_activity">从未发过视频/动态</option>
-          <option value="over_1m">仅 1~3 个月无动作</option>
-          <option value="over_3m">仅 3~6 个月无动作</option>
-          <option value="over_6m">仅 6 个月~1 年无动作</option>
-          <option value="over_1y">仅 1~2 年无动作</option>
-          <option value="active_1m">1 个月内有动作</option>
-          <option value="unscanned">未扫描</option>
-        </select></label>
-        <label>排序 <select class="bsm-select" data-sort aria-label="排序"><option value="mtime_desc">最近关注</option><option value="mtime_asc">最早关注</option><option value="name_asc">昵称</option><option value="checked_first">已选优先</option><option value="inactive_first">沉寂最久优先</option></select></label>
-      </div>
-      <div class="bsm-activity-pills" data-activity-pills hidden></div>
-      <details class="bsm-stack">
-        <summary>更多筛选</summary>
-        <div class="bsm-row bsm-wrap" data-filters>
-          <input type="search" class="bsm-input" data-filter="excludeKeyword" placeholder="排除关键字" aria-label="排除关键字">
-          <label>关注起始日 <input type="date" class="bsm-input" data-filter="afterDate"></label>
-          <label>关注截止日 <input type="date" class="bsm-input" data-filter="beforeDate"></label>
+    <div class="bsm-subview" data-subpanel="list">
+      <div class="bsm-split-view">
+        <aside class="bsm-rail" aria-label="关注分组列表">
+          <div class="bsm-rail-header">
+            <span class="bsm-rail-title">关注分组</span>
+            <div class="bsm-rail-actions">
+              <button type="button" class="bsm-icon-btn" data-reload-follows title="刷新关注列表" aria-label="刷新关注列表">${ICONS.refresh}</button>
+              <button type="button" class="bsm-icon-btn" data-new title="新建关注分组" aria-label="新建关注分组" hidden>${ICONS.plus}</button>
+            </div>
+          </div>
+          <div class="bsm-rail-uid-bar" data-uid-bar>
+            <div class="bsm-rail-uid-summary">
+              <span class="bsm-rail-uid-label" data-uid-label>我的关注</span>
+              <div class="bsm-row" style="gap:4px;">
+                <button type="button" class="bsm-btn bsm-btn-ghost bsm-btn-sm" data-back-self hidden>回本人</button>
+                <button type="button" class="bsm-btn bsm-btn-ghost bsm-btn-sm" data-toggle-uid>切换</button>
+              </div>
+            </div>
+            <div class="bsm-rail-uid-editor" data-uid-editor hidden>
+              <input class="bsm-input" inputmode="numeric" data-uid placeholder="输入空间 UID" aria-label="空间 UID">
+              <button type="button" class="bsm-btn bsm-btn-primary bsm-btn-sm" data-load>读取</button>
+            </div>
+          </div>
+          <div class="bsm-rail-list" data-group-rail></div>
+        </aside>
+        <div class="bsm-split-main">
+          <div class="bsm-filter-bar">
+            <div class="bsm-filter-row">
+              <input type="search" class="bsm-input bsm-search-input" data-filter="includeKeyword" placeholder="搜索昵称、UID、签名" aria-label="搜索关注">
+              <select class="bsm-select" data-activity-filter aria-label="按沉寂时间筛选">
+                <option value="all">全部活跃度</option>
+                <option value="gte_1m">超过 1 个月无动作（含更久）</option>
+                <option value="gte_3m">超过 3 个月无动作（含更久）</option>
+                <option value="gte_6m">超过 6 个月无动作（含更久）</option>
+                <option value="gte_1y">超过 1 年无动作（含更久）</option>
+                <option value="gte_2y">超过 2 年无动作</option>
+                <option value="no_activity">从未发过视频/动态</option>
+                <option value="over_1m">仅 1~3 个月无动作</option>
+                <option value="over_3m">仅 3~6 个月无动作</option>
+                <option value="over_6m">仅 6 个月~1 年无动作</option>
+                <option value="over_1y">仅 1~2 年无动作</option>
+                <option value="active_1m">1 个月内有动作</option>
+                <option value="unscanned">未扫描</option>
+              </select>
+              <select class="bsm-select" data-sort aria-label="排序">
+                <option value="mtime_desc">最近关注</option>
+                <option value="mtime_asc">最早关注</option>
+                <option value="name_asc">昵称</option>
+                <option value="checked_first">已选优先</option>
+                <option value="inactive_first">沉寂最久优先</option>
+              </select>
+              <button type="button" class="bsm-btn bsm-btn-sm bsm-filter-toggle" data-toggle-advanced aria-expanded="false">${ICONS.filter} 高级筛选</button>
+            </div>
+            <div class="bsm-advanced-filters" data-filters hidden>
+              <input type="search" class="bsm-input" data-filter="excludeKeyword" placeholder="排除关键字" aria-label="排除关键字">
+              <label>起始日 <input type="date" class="bsm-input" data-filter="afterDate"></label>
+              <label>截止日 <input type="date" class="bsm-input" data-filter="beforeDate"></label>
+            </div>
+            <div class="bsm-activity-pills" data-activity-pills hidden></div>
+          </div>
+          <div class="bsm-list-subbar">
+            <div class="bsm-list-subbar-left">
+              <label class="bsm-inline-check"><input type="checkbox" data-select-all> 全选筛选</label>
+              <button type="button" class="bsm-btn bsm-btn-sm bsm-btn-ghost" data-invert>反选</button>
+              <button type="button" class="bsm-btn bsm-btn-sm bsm-btn-ghost" data-between>间选</button>
+              <select class="bsm-select" style="padding:3px 7px;font-size:12px;" data-quick aria-label="快捷选择条件">
+                <option value="">快捷选择</option><option value="mutual">互关</option><option value="invalid">失效账号</option><option value="recent">最近关注</option>
+                <option value="long_ago">两年前关注</option><option value="special">特别关注</option><option value="whisper">悄悄关注</option>
+                <option value="vip">大会员</option><option value="verified">认证账号</option><option value="grouped">有分组</option>
+              </select>
+              <button type="button" class="bsm-btn bsm-btn-sm" data-add-quick>加选</button>
+              <button type="button" class="bsm-btn bsm-btn-sm" data-remove-quick>减选</button>
+            </div>
+            <div class="bsm-list-subbar-stats" data-count role="status"></div>
+          </div>
+          <div class="bsm-view-body">
+            <div class="bsm-user-list" data-results></div>
+            <button type="button" class="bsm-btn" data-more hidden>显示更多</button>
+          </div>
+          <div class="bsm-view-dock bsm-dock-contextual" data-dock hidden>
+            <div class="bsm-dock-group">
+              <button type="button" class="bsm-dock-pill" data-selection aria-pressed="false"></button>
+              <button type="button" class="bsm-btn bsm-btn-sm bsm-btn-ghost" data-clear>清空</button>
+            </div>
+            <div class="bsm-dock-group" data-manage hidden>
+              <select class="bsm-select" data-target aria-label="目标关注分组"></select>
+              <button type="button" class="bsm-btn bsm-btn-sm" data-move>移动到分组</button>
+              <button type="button" class="bsm-btn bsm-btn-sm" data-copy>复制到分组</button>
+              <button type="button" class="bsm-btn bsm-btn-sm bsm-btn-danger" data-unfollow>取消关注所选</button>
+            </div>
+            <button type="button" class="bsm-btn bsm-btn-sm" data-experimental hidden></button>
+          </div>
         </div>
-      </details>
-    </div>
-    <div class="bsm-view-body">
-    <div class="bsm-user-list" data-results></div>
-    <button type="button" class="bsm-btn" data-more hidden>显示更多</button>
-    </div>
-    <div class="bsm-view-dock">
-      <button type="button" class="bsm-dock-pill" data-selection aria-pressed="false"></button>
-      <div class="bsm-dock-group">
-        <button type="button" class="bsm-btn" data-select>全选筛选结果</button>
-        <button type="button" class="bsm-btn" data-invert>反选</button>
-        <button type="button" class="bsm-btn" data-between>间选</button>
-        <button type="button" class="bsm-btn" data-clear>清空选择</button>
-        <select class="bsm-select" data-quick aria-label="快捷选择条件">
-          <option value="">快捷选择</option><option value="mutual">互关</option><option value="invalid">失效账号</option><option value="recent">最近关注</option>
-          <option value="long_ago">两年前关注</option><option value="special">特别关注</option><option value="whisper">悄悄关注</option>
-          <option value="vip">大会员</option><option value="verified">认证账号</option><option value="grouped">有分组</option>
-        </select>
-        <button type="button" class="bsm-btn" data-add-quick>加选</button>
-        <button type="button" class="bsm-btn" data-remove-quick>减选</button>
-        <button type="button" class="bsm-btn" data-uids>导出 UID</button>
-        <button type="button" class="bsm-btn" data-json>导出 JSON</button>
-        <button type="button" class="bsm-btn" data-full>导出完整 JSON</button>
-        <button type="button" class="bsm-btn" data-scan-activity title="扫描当前列表 UP 主的最近投稿与动态时间（带 7 天缓存）">扫描活跃度</button>
-        <button type="button" class="bsm-btn bsm-btn-blue" data-ai-group>AI 分组导出/导入</button>
       </div>
-      <div class="bsm-dock-group" data-manage hidden>
-        <label>目标分组 <select class="bsm-select" data-target aria-label="目标关注分组"></select></label>
-        <button type="button" class="bsm-btn" data-move>移动到分组</button>
-        <button type="button" class="bsm-btn" data-copy>复制到分组</button>
-        <button type="button" class="bsm-btn" data-new>新建分组</button>
-        <button type="button" class="bsm-btn" data-rename>重命名分组</button>
-        <button type="button" class="bsm-btn" data-delete>删除分组</button>
-        <button type="button" class="bsm-btn" data-import>导入关注</button>
-        <button type="button" class="bsm-btn bsm-btn-danger" data-unfollow>取消关注所选</button>
-        <button type="button" class="bsm-btn bsm-btn-danger" data-unfollow-by-id>按 UID 取消关注</button>
-      </div>
-      <button type="button" class="bsm-btn" data-experimental hidden></button>
-        </div>
+    </div>
+    <div class="bsm-subview" data-subpanel="ai" hidden></div>
+    <div hidden data-header-staging>
+      <button type="button" class="bsm-btn bsm-btn-sm" data-scan-activity title="扫描当前列表 UP 主的最近投稿与动态时间（带 7 天缓存）">扫描活跃度</button>
+      <button type="button" class="bsm-btn" data-uids>导出 UID</button>
+      <button type="button" class="bsm-btn" data-json>导出 JSON</button>
+      <button type="button" class="bsm-btn" data-full>导出完整 JSON</button>
+      <button type="button" class="bsm-btn" data-import>导入关注</button>
+      <button type="button" class="bsm-btn bsm-btn-danger" data-unfollow-by-id>按 UID 取消关注</button>
+    </div>
   `;
+
   const headerControls = new Map();
-  const el = (key) => headerControls.get(key) || view.querySelector('[data-' + key + ']');
+  const listPanel = view.querySelector('[data-subpanel="list"]');
+  const headerStaging = view.querySelector('[data-header-staging]');
+  const el = (key) => headerControls.get(key) || listPanel.querySelector('[data-' + key + ']') || headerStaging?.querySelector('[data-' + key + ']');
   const headerControl = (key) => {
-    const node = el(key);
+    const node = headerStaging?.querySelector('[data-' + key + ']') || el(key);
     headerControls.set(key, node);
     return node;
   };
@@ -9575,7 +10927,10 @@ function mountFollowView(view, { openView, setHeaderActions } = {}) {
     select.append(new Option('全部' + label, 'all'), ...options.map(([text, value]) => new Option(text, value)));
     el('filters').append(select);
   }
-  let model = { followings: [], tagMap: {} };
+
+  let activeSubTab = 'list';
+  let currentGroupKey = 'all';
+  let model = { followings: [], groups: [], tagMap: {}, isSelf: false, uid: '', selfUid: '' };
   let checked = new Set();
   let onlySelected = false;
   let lastCheckedMid = '';
@@ -9583,13 +10938,29 @@ function mountFollowView(view, { openView, setHeaderActions } = {}) {
   let dragTargetChecked = true;
   let dragSuppressClick = false;
   let limit = 60;
+  let listHeaderNodes = [];
+  let initialLoadTask = null;
   const extended = new Map();
+
+  setHeaderStatus?.('');
   el('uid').value = getSpaceMid();
   const sort = el('sort');
   sort.append(...[
     ['大会员优先', 'vip_first'], ['非大会员优先', 'vip_last'], ['认证优先', 'verify_first'], ['未认证优先', 'verify_last'],
     ['失效优先', 'invalid_first'], ['特别关注优先', 'special_first'], ['互关优先', 'mutual_first'],
   ].map(([label, value]) => new Option(label, value)));
+
+  function getValidGroupIds(data = model) {
+    return new Set(
+      (data.groups || []).map((g) => Number(g.tagid)).filter((id) => Number.isInteger(id) && id > 0),
+    );
+  }
+
+  function syncAdvancedFilterBadge() {
+    const advControls = [...el('filters').querySelectorAll('[data-filter]')];
+    const hasActive = advControls.some((ctrl) => (ctrl.tagName === 'SELECT' ? ctrl.value !== 'all' : Boolean(ctrl.value)));
+    el('toggle-advanced').classList.toggle('has-active', hasActive);
+  }
 
   function getActivityExt(mid) {
     const id = String(mid || '');
@@ -9650,10 +11021,8 @@ function mountFollowView(view, { openView, setHeaderActions } = {}) {
 
   function visibleFollows() {
     const values = Object.fromEntries([...view.querySelectorAll('[data-filter]')].map((input) => [input.dataset.filter, input.value]));
-    values.groupId = el('group-filter').value || 'all';
-    values.validGroupIds = new Set(
-      (model.groups || []).map((g) => Number(g.tagid)).filter((id) => Number.isInteger(id) && id > 0),
-    );
+    values.groupId = currentGroupKey || 'all';
+    values.validGroupIds = getValidGroupIds();
     const actFilter = el('activity-filter').value || 'all';
     let users = filterFollowings(onlySelected ? model.followings.filter(({ mid }) => checked.has(String(mid))) : model.followings, values);
     if (actFilter !== 'all') {
@@ -9679,6 +11048,96 @@ function mountFollowView(view, { openView, setHeaderActions } = {}) {
       });
     }
     return sortFollowings(users, sort.value, checked);
+  }
+
+  function renderGroupRail() {
+    const rail = el('group-rail');
+    rail.replaceChildren();
+    const validGroupIds = getValidGroupIds();
+    const allCount = model.followings.length;
+    const ungroupedCount = filterFollowings(model.followings, { groupId: 'ungrouped', validGroupIds }).length;
+    const groupedCount = filterFollowings(model.followings, { groupId: 'grouped', validGroupIds }).length;
+    const customGroups = (model.groups || []).filter(({ tagid }) => Number(tagid) > 0);
+
+    const makeRow = ({ key, label, count, group = null }) => {
+      const canManage = Boolean(group && model.isSelf);
+      const item = document.createElement('div');
+      item.className = 'bsm-rail-item' + (String(currentGroupKey) === String(key) ? ' active' : '') + (canManage ? '' : ' no-actions');
+      const mainBtn = document.createElement('button');
+      mainBtn.type = 'button';
+      mainBtn.className = 'bsm-rail-item-btn';
+      mainBtn.title = label;
+      mainBtn.setAttribute('aria-pressed', String(String(currentGroupKey) === String(key)));
+      const nameSpan = document.createElement('span');
+      nameSpan.className = 'bsm-rail-item-name';
+      nameSpan.textContent = label;
+      mainBtn.append(nameSpan);
+      mainBtn.onclick = () => {
+        if (String(currentGroupKey) === String(key)) return;
+        currentGroupKey = String(key);
+        limit = 60;
+        renderGroupRail();
+        renderFollows();
+      };
+      const countSpan = document.createElement('span');
+      countSpan.className = 'bsm-rail-item-count';
+      countSpan.textContent = String(count);
+      item.append(mainBtn, countSpan);
+
+      if (canManage) {
+        const actions = document.createElement('div');
+        actions.className = 'bsm-rail-item-actions';
+        const renameBtn = document.createElement('button');
+        renameBtn.type = 'button';
+        renameBtn.className = 'bsm-icon-btn';
+        renameBtn.title = '重命名分组';
+        renameBtn.setAttribute('aria-label', '重命名分组 ' + group.name);
+        renameBtn.innerHTML = ICONS.edit;
+        renameBtn.onclick = (e) => {
+          e.stopPropagation();
+          void handleRenameGroup(group);
+        };
+        const deleteBtn = document.createElement('button');
+        deleteBtn.type = 'button';
+        deleteBtn.className = 'bsm-icon-btn is-danger';
+        deleteBtn.title = '删除分组';
+        deleteBtn.setAttribute('aria-label', '删除分组 ' + group.name);
+        deleteBtn.innerHTML = ICONS.trash;
+        deleteBtn.onclick = (e) => {
+          e.stopPropagation();
+          void handleDeleteGroup(group);
+        };
+        actions.append(renameBtn, deleteBtn);
+        item.append(actions);
+      }
+      return item;
+    };
+
+    rail.append(
+      makeRow({ key: 'all', label: '全部关注', count: allCount }),
+      makeRow({ key: 'ungrouped', label: '未分组', count: ungroupedCount }),
+      makeRow({ key: 'grouped', label: '已分组', count: groupedCount }),
+    );
+    if (customGroups.length) {
+      const divider = document.createElement('div');
+      divider.className = 'bsm-rail-divider';
+      rail.append(divider);
+      for (const group of customGroups) {
+        const count = filterFollowings(model.followings, { groupId: String(group.tagid), validGroupIds }).length;
+        rail.append(makeRow({ key: String(group.tagid), label: group.name, count, group }));
+      }
+    }
+  }
+
+  function syncUidHeader() {
+    const uidBar = el('uid-bar');
+    const isOther = Boolean(model.uid && !model.isSelf);
+    uidBar.classList.toggle('is-other', isOther);
+    el('uid-label').textContent = model.uid
+      ? (model.isSelf ? `我的关注` : `空间 ${model.uid}`)
+      : '未加载空间';
+    el('uid-label').title = model.uid ? `UID: ${model.uid}` : '';
+    el('back-self').hidden = !(isOther && model.selfUid);
   }
 
   async function showUp(user) {
@@ -9751,13 +11210,19 @@ function mountFollowView(view, { openView, setHeaderActions } = {}) {
     if (settingsStore.get('autoExtendUserInfo')) void runWorkbenchTask(body, renderDetail);
   }
 
-  function updateFollowCount(shown) {
-    el('count').textContent = `共 ${model.followings.length} 人，筛选 ${shown} 人，已选 ${checked.size} 人`;
+  function updateFollowCount(list) {
+    const shown = list.length;
+    el('count').textContent = `共 ${model.followings.length} 人 · 筛选 ${shown} 人`;
+    const visibleChecked = list.filter(({ mid }) => checked.has(String(mid))).length;
+    const selectAllBox = el('select-all');
+    selectAllBox.checked = shown > 0 && visibleChecked === shown;
+    selectAllBox.indeterminate = visibleChecked > 0 && visibleChecked < shown;
     const selection = el('selection');
-    selection.textContent = '已选 ' + checked.size + ' / 筛选 ' + shown + ' 人';
+    selection.textContent = `已选 ${checked.size} / 筛选 ${shown} 人`;
     selection.classList.toggle('active', onlySelected);
     selection.setAttribute('aria-pressed', String(onlySelected));
     selection.disabled = !checked.size && !onlySelected;
+    el('dock').hidden = !checked.size && !onlySelected;
     for (const key of ['clear', 'move', 'copy', 'unfollow']) el(key).disabled = !checked.size;
   }
 
@@ -9784,9 +11249,10 @@ function mountFollowView(view, { openView, setHeaderActions } = {}) {
   });
 
   function renderFollows() {
+    syncAdvancedFilterBadge();
     renderActivityPills();
     const list = visibleFollows();
-    updateFollowCount(list.length);
+    updateFollowCount(list);
     el('more').hidden = list.length <= limit;
     el('results').replaceChildren(...list.slice(0, limit).map((user) => {
       const id = String(user.mid);
@@ -9807,7 +11273,7 @@ function mountFollowView(view, { openView, setHeaderActions } = {}) {
         applyRowSelection(id, input.checked, false, list);
         row.classList.toggle('selected', input.checked);
         if (onlySelected && !checked.has(id) && !dragSelecting) renderFollows();
-        else updateFollowCount(list.length);
+        else updateFollowCount(list);
       };
       const avatarLink = createSpaceLink(id);
       const avatarLabel = '打开 ' + (user.uname || id) + ' 的空间（新标签页）';
@@ -9853,7 +11319,7 @@ function mountFollowView(view, { openView, setHeaderActions } = {}) {
         input.checked = dragTargetChecked;
         row.classList.toggle('selected', dragTargetChecked);
         if (onlySelected && !checked.has(id) && !dragSelecting) renderFollows();
-        else updateFollowCount(list.length);
+        else updateFollowCount(list);
       };
       row.onclick = (event) => {
         if (dragSuppressClick) return;
@@ -9867,39 +11333,41 @@ function mountFollowView(view, { openView, setHeaderActions } = {}) {
         input.checked = nextChecked;
         row.classList.toggle('selected', nextChecked);
         if (onlySelected && !checked.has(id) && !dragSelecting) renderFollows();
-        else updateFollowCount(list.length);
+        else updateFollowCount(list);
       };
       row.append(input, avatarLink, name, meta);
       return row;
     }));
     if (!list.length) {
       const activity = el('activity-filter');
-      const group = el('group-filter');
       const inputs = [...view.querySelectorAll('[data-filter]')];
-      const filtered = [...inputs, activity, group].some(({ value }) => value && value !== 'all');
+      const filtered = currentGroupKey !== 'all' || [...inputs, activity].some(({ value }) => value && value !== 'all');
       el('results').textContent = model.followings.length ? '没有符合条件的用户' : '列表暂无用户';
       if (filtered) el('results').append(workbenchButton('清除筛选', () => {
-        for (const input of [...inputs, activity, group]) input.value = input.tagName === 'SELECT' ? 'all' : '';
+        currentGroupKey = 'all';
+        renderGroupRail();
+        for (const input of [...inputs, activity]) input.value = input.tagName === 'SELECT' ? 'all' : '';
         onFilterChange();
       }, 'ghost'));
     }
   }
 
-  async function refreshFollows(controller, progress, force = true) {
-    const uid = el('uid').value.trim();
-    if (!/^\d+$/.test(uid)) throw new Error('请输入有效的空间 UID');
-    model = await loadFollowings({ uid, force, controller, onProgress: ({ current, total }) => {
-      progress.update(`读取关注 ${current}/${total}`, current, total);
-    } });
+  function applyLoadedModel(loaded) {
+    model = loaded;
     checked = new Set();
     onlySelected = false;
     lastCheckedMid = '';
     limit = 60;
-    const groups = model.groups.filter(({ tagid }) => Number(tagid) > 0).map(({ name, tagid }) => [name, tagid]);
-    setWorkbenchOptions(el('group-filter'), [['默认分组（未分组）', 'ungrouped'], ['已分组', 'grouped'], ...groups], '全部分组');
-    setWorkbenchOptions(el('target'), [['默认分组', 0], ...groups], '选择分组');
+    const customGroups = (model.groups || []).filter(({ tagid }) => Number(tagid) > 0);
+    if (!['all', 'ungrouped', 'grouped'].includes(currentGroupKey)
+      && !customGroups.some(({ tagid }) => String(tagid) === String(currentGroupKey))) {
+      currentGroupKey = 'all';
+    }
+    const groupOptions = customGroups.map(({ name, tagid }) => [name, tagid]);
+    setWorkbenchOptions(el('target'), [['默认分组', 0], ...groupOptions], '目标分组');
     el('manage').hidden = !model.isSelf;
-    for (const key of ['new', 'rename', 'delete', 'import', 'unfollow-by-id']) el(key).hidden = !model.isSelf;
+    el('new').hidden = !model.isSelf;
+    for (const key of ['import', 'unfollow-by-id']) el(key).hidden = !model.isSelf;
     const experimental = settingsStore.get('enableFollowExperimentals');
     el('experimental').hidden = !experimental || !model.selfUid;
     el('experimental').textContent = model.isSelf ? '批量拉黑' : '批量关注';
@@ -9908,7 +11376,27 @@ function mountFollowView(view, { openView, setHeaderActions } = {}) {
       ['粉丝最多', 'follower'], ['最近投稿优先', 'latestVideoTs'], ['最近动态优先', 'latestDynamicTs'],
     ].map(([label, field]) => new Option(label, 'extended:' + field)));
     restoreSort();
+    syncUidHeader();
+    renderGroupRail();
     renderFollows();
+    followAiPanel.setViewingContext({ isSelf: model.isSelf, viewingUid: model.uid, selfUid: model.selfUid });
+    if (model.isSelf) followAiPanel.syncSelfModel(model);
+  }
+
+  async function refreshFollows(controller, progress, force = true) {
+    let uid = el('uid').value.trim();
+    if (!uid && getOwner) {
+      uid = String(await getOwner());
+      el('uid').value = uid;
+    }
+    if (!/^\d+$/.test(uid)) throw new Error('请输入有效的空间 UID');
+    const loaded = await loadFollowings({
+      uid,
+      force,
+      controller,
+      onProgress: ({ current, total }) => progress.update(`读取关注 ${current}/${total}`, current, total),
+    });
+    applyLoadedModel(loaded);
   }
 
   function runFollowTask(label, task, cancellable = false) {
@@ -9922,17 +11410,116 @@ function mountFollowView(view, { openView, setHeaderActions } = {}) {
     field.className = 'bsm-input';
     field.setAttribute('aria-label', '关注分组名称');
     field.value = initial;
-    return openModal({ title, bodyNode: field, buttons: [
-      { label: '保存', variant: 'primary', onClick: () => field.value.trim() || false },
-    ] });
+    return openModal({
+      title,
+      bodyNode: field,
+      buttons: [{ label: '保存', variant: 'primary', onClick: () => field.value.trim() || false }],
+    });
   }
+
+  function handleRenameGroup(group) {
+    return runFollowTask('重命名关注分组', async (controller, progress) => {
+      const name = await editGroup('重命名关注分组', group?.name || '');
+      if (!name) return;
+      await renameFollowGroup(group.tagid, name);
+      await refreshFollows(controller, progress);
+    });
+  }
+
+  function handleDeleteGroup(group) {
+    return runFollowTask('删除关注分组', async (controller, progress) => {
+      if (!await confirmDialog('删除关注分组', '确定删除「' + group.name + '」？', { danger: true })) return;
+      await deleteFollowGroup(group.tagid);
+      if (String(currentGroupKey) === String(group.tagid)) currentGroupKey = 'all';
+      await refreshFollows(controller, progress);
+    });
+  }
+
+  // Mount integrated Follow AI sub-panel
+  const followAiPanel = mountFollowAiPanel(view.querySelector('[data-subpanel="ai"]'), {
+    view,
+    getOwner,
+    getPendingInitialTask: () => initialLoadTask,
+    onSelfFollowMutated: (freshModel) => {
+      if (freshModel && (model.isSelf || !model.uid || String(model.uid) === String(freshModel.uid))) {
+        el('uid').value = String(freshModel.uid);
+        applyLoadedModel(freshModel);
+      }
+    },
+  });
+
+  function syncTopbarActionsForTab() {
+    if (!setHeaderActions) return;
+    if (activeSubTab === 'list') setHeaderActions(...listHeaderNodes);
+    else setHeaderActions();
+  }
+
+  function activateSubTab(tabId) {
+    const resolved = tabId === 'ai' || tabId === 'follow-ai' ? 'ai' : 'list';
+    activeSubTab = resolved;
+    subTabs.setActive(resolved, { silent: true });
+    for (const panel of view.querySelectorAll('[data-subpanel]')) {
+      panel.hidden = panel.dataset.subpanel !== resolved;
+    }
+    syncTopbarActionsForTab();
+    if (resolved === 'ai') {
+      followAiPanel.setViewingContext({ isSelf: model.isSelf, viewingUid: model.uid, selfUid: model.selfUid });
+      followAiPanel.ensureLoaded();
+    }
+  }
+
+  const subTabs = createSegmentedTabs({
+    ariaLabel: '关注管理子视图',
+    tabs: [
+      { id: 'list', label: '关注列表' },
+      { id: 'ai', label: 'AI 分组' },
+    ],
+    active: 'list',
+    onChange: activateSubTab,
+  });
+  setHeaderTabs?.(subTabs.el);
+
+  // Rail UID switcher
+  el('toggle-uid').onclick = () => {
+    const editor = el('uid-editor');
+    editor.hidden = !editor.hidden;
+    if (!editor.hidden) {
+      el('uid').focus();
+      el('uid').select();
+    }
+  };
+  el('back-self').onclick = () => {
+    if (!model.selfUid) return;
+    el('uid').value = String(model.selfUid);
+    el('uid-editor').hidden = true;
+    void runFollowTask('读取关注列表', (controller, progress) => refreshFollows(controller, progress, false), true);
+  };
+  el('load').onclick = () => {
+    el('uid-editor').hidden = true;
+    void runFollowTask('读取关注列表', (controller, progress) => refreshFollows(controller, progress, true), true);
+  };
+  el('uid').addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      el('load').click();
+    }
+  });
+  el('reload-follows').onclick = () => runFollowTask('刷新关注列表', (controller, progress) => refreshFollows(controller, progress, true), true);
+
+  // Advanced filter collapse toggle
+  el('toggle-advanced').onclick = () => {
+    const box = el('filters');
+    box.hidden = !box.hidden;
+    el('toggle-advanced').setAttribute('aria-expanded', String(!box.hidden));
+  };
 
   const onFilterChange = () => { limit = 60; renderFollows(); };
   const delayedFilter = debounce(onFilterChange);
-  for (const control of view.querySelectorAll('[data-filter], [data-group-filter], [data-activity-filter]')) {
+  for (const control of view.querySelectorAll('[data-filter], [data-activity-filter]')) {
     control.addEventListener(control.type === 'search' ? 'input' : 'change',
       control.type === 'search' ? delayedFilter : onFilterChange);
   }
+
   el('scan-activity').onclick = () => runFollowTask('扫描 UP 主活跃度', async (controller, progress) => {
     const targets = visibleFollows().filter((u) => !isInvalidAccount(u));
     if (!targets.length) throw new Error('当前筛选列表没有可扫描的 UP 主');
@@ -9996,9 +11583,17 @@ function mountFollowView(view, { openView, setHeaderActions } = {}) {
       showToast(`活跃度扫描完成：新扫描 ${res.fetched} 人，命中缓存 ${res.cached} 人`, 'success', 4000);
     }
   }, true);
-  el('ai-group').onclick = () => openView?.('classifier', { tab: 'follow-ai' });
+
   bindAutoLoadMore(el('more'), () => { limit += 60; renderFollows(); });
-  el('select').onclick = () => { visibleFollows().forEach((user) => checked.add(String(user.mid))); renderFollows(); };
+  el('select-all').onchange = () => {
+    const adding = el('select-all').checked;
+    for (const user of visibleFollows()) {
+      const id = String(user.mid);
+      if (adding) checked.add(id);
+      else checked.delete(id);
+    }
+    renderFollows();
+  };
   el('clear').onclick = () => { checked.clear(); onlySelected = false; lastCheckedMid = ''; renderFollows(); };
   el('invert').onclick = () => {
     for (const { mid } of visibleFollows()) {
@@ -10021,6 +11616,7 @@ function mountFollowView(view, { openView, setHeaderActions } = {}) {
     renderFollows();
   };
   el('selection').onclick = () => { onlySelected = !onlySelected; renderFollows(); };
+
   for (const [key, mode] of [['add-quick', 'add'], ['remove-quick', 'remove']]) {
     el(key).onclick = () => {
       const rule = el('quick').value;
@@ -10032,6 +11628,7 @@ function mountFollowView(view, { openView, setHeaderActions } = {}) {
       renderFollows();
     };
   }
+
   const restoreSort = () => {
     const saved = uiPrefsStore.get('followSort', sort.value);
     if ([...sort.options].some(({ value }) => value === saved)) sort.value = saved;
@@ -10053,6 +11650,7 @@ function mountFollowView(view, { openView, setHeaderActions } = {}) {
       renderFollows();
     }, true);
   };
+
   for (const [key, format, mime] of [
     ['uids', 'uids', 'text/plain;charset=utf-8'], ['json', 'simple_json', 'application/json;charset=utf-8'], ['full', 'full_json', 'application/json;charset=utf-8'],
   ]) {
@@ -10074,33 +11672,20 @@ function mountFollowView(view, { openView, setHeaderActions } = {}) {
   for (const [key, label, apply] of [['move', '移动到分组', moveUsersToFollowGroups], ['copy', '复制到分组', copyUsersToFollowGroups]]) {
     el(key).onclick = () => runFollowTask(label, async (controller, progress) => {
       const group = el('target').value;
-      if (!checked.size || !group) throw new Error('请选择用户和目标分组');
+      if (!checked.size || group === '') throw new Error('请选择用户和目标分组');
       if (!await confirmDialog(label, `将处理 ${checked.size} 位用户。`)) return;
       for (const part of chunkArray([...checked], 50)) await apply(part, [group]);
       await refreshFollows(controller, progress);
     });
   }
+
   el('new').onclick = () => runFollowTask('新建关注分组', async (controller, progress) => {
     const name = await editGroup('新建关注分组');
     if (!name) return;
     await createFollowGroup(name);
     await refreshFollows(controller, progress);
   });
-  el('rename').onclick = () => runFollowTask('重命名关注分组', async (controller, progress) => {
-    const id = el('target').value;
-    if (Number(id) <= 0) throw new Error('请选择自定义分组');
-    const name = await editGroup('重命名关注分组', model.tagMap[id]?.name);
-    if (!name) return;
-    await renameFollowGroup(id, name);
-    await refreshFollows(controller, progress);
-  });
-  el('delete').onclick = () => runFollowTask('删除关注分组', async (controller, progress) => {
-    const id = el('target').value;
-    if (Number(id) <= 0) throw new Error('请选择自定义分组');
-    if (!await confirmDialog('删除关注分组', '确定删除「' + model.tagMap[id]?.name + '」？', { danger: true })) return;
-    await deleteFollowGroup(id);
-    await refreshFollows(controller, progress);
-  });
+
   async function unfollowSelected(users, controller, progress) {
     if (!users.length) throw new Error('请先选择用户');
     if (!await confirmDialog('取消关注', `确定取消关注 ${users.length} 位用户？`, { danger: true })) return;
@@ -10122,20 +11707,25 @@ function mountFollowView(view, { openView, setHeaderActions } = {}) {
     showToast(`成功 ${result.ok.length} 人（已写入取关记录），失败 ${result.failed.length} 人`, result.failed.length ? 'warn' : 'success');
     await refreshFollows(controller, progress);
   }
+
   el('unfollow').onclick = () => runFollowTask('取消关注所选用户', (controller, progress) => {
     return unfollowSelected(model.followings.filter((user) => checked.has(String(user.mid))), controller, progress);
   });
+
   el('unfollow-by-id').onclick = () => runFollowTask('按 UID 取消关注', async (controller, progress) => {
     const field = document.createElement('textarea');
     field.className = 'bsm-textarea';
     field.setAttribute('aria-label', '要取消关注的 UID 列表');
-    const raw = await openModal({ title: '粘贴要取消关注的 UID', bodyNode: field, buttons: [
-      { label: '继续', variant: 'primary', onClick: () => field.value.trim() || false },
-    ] });
+    const raw = await openModal({
+      title: '粘贴要取消关注的 UID',
+      bodyNode: field,
+      buttons: [{ label: '继续', variant: 'primary', onClick: () => field.value.trim() || false }],
+    });
     if (!raw) return;
     const ids = new Set(parseUidListInput(raw));
     await unfollowSelected(model.followings.filter((user) => ids.has(String(user.mid))), controller, progress);
   });
+
   el('experimental').onclick = () => runFollowTask(el('experimental').textContent, async (controller, progress) => {
     if (!checked.size) throw new Error('请先选择用户');
     const label = el('experimental').textContent;
@@ -10147,14 +11737,17 @@ function mountFollowView(view, { openView, setHeaderActions } = {}) {
     showToast(`成功 ${result.ok.length} 人，失败 ${result.failed.length} 人`, result.failed.length ? 'warn' : 'success');
     await refreshFollows(controller, progress);
   });
+
   el('import').onclick = () => runFollowTask('导入关注', async (controller, progress) => {
     const field = document.createElement('textarea');
     field.className = 'bsm-textarea';
     field.placeholder = '粘贴 UID 列表或导出的 JSON';
     field.setAttribute('aria-label', field.placeholder);
-    const raw = await openModal({ title: '导入关注', bodyNode: field, buttons: [
-      { label: '继续', variant: 'primary', onClick: () => field.value.trim() || false },
-    ] });
+    const raw = await openModal({
+      title: '导入关注',
+      bodyNode: field,
+      buttons: [{ label: '继续', variant: 'primary', onClick: () => field.value.trim() || false }],
+    });
     if (!raw) return;
     const uids = extractUidsFromImportText(raw);
     if (!uids.length) throw new Error('没有可导入的 UID');
@@ -10168,89 +11761,732 @@ function mountFollowView(view, { openView, setHeaderActions } = {}) {
     showToast(`成功 ${result.ok.length} 人，失败 ${result.failed.length} 人`, result.failed.length ? 'warn' : 'success');
     await refreshFollows(controller, progress);
   });
+
   if (setHeaderActions) {
-    const manageKeys = ['new', 'rename', 'delete', 'import', 'unfollow-by-id'];
     const history = workbenchButton('取关记录', openUnfollowHistoryDrawer);
-    const exportMenu = createDropdownMenu({ label: '导出', items: ['uids', 'json', 'full'].map((key) => ({ node: headerControl(key) })) });
+    const exportMenu = createDropdownMenu({
+      label: '导出',
+      items: ['uids', 'json', 'full'].map((key) => ({ node: headerControl(key) })),
+    });
     const moreMenu = createDropdownMenu({
       label: '更多',
-      items: [{ node: history }, ...['scan-activity', ...manageKeys, 'experimental'].map((key) => ({ node: headerControl(key) }))],
+      items: [
+        { node: history },
+        { divider: true },
+        ...['import', 'unfollow-by-id'].map((key) => ({ node: headerControl(key) })),
+      ],
     });
-    for (const key of manageKeys) el(key).hidden = true;
-    moreMenu.trigger.addEventListener('click', () => { history.textContent = '取关记录 (' + unfollowHistoryStore.count() + ')'; });
-    setHeaderActions(headerControl('ai-group'), exportMenu.el, moreMenu.el);
+    for (const key of ['import', 'unfollow-by-id']) el(key).hidden = true;
+    moreMenu.trigger.addEventListener('click', () => {
+      history.textContent = '取关记录 (' + unfollowHistoryStore.count() + ')';
+    });
+    listHeaderNodes = [headerControl('scan-activity'), exportMenu.el, moreMenu.el];
+    view.querySelector('[data-header-staging]')?.remove();
+    syncTopbarActionsForTab();
   }
+
+  renderGroupRail();
   renderFollows();
-  if (el('uid').value) void runFollowTask('读取关注列表', (controller, progress) => refreshFollows(controller, progress, false), true);
+  initialLoadTask = runFollowTask('读取关注列表', (controller, progress) => refreshFollows(controller, progress, false), true);
+
   const search = view.querySelector('[data-filter="includeKeyword"]');
   return {
-    focusSearch() { search.focus(); search.select(); return true; },
-    selectAll() { if (!visibleFollows().length) return false; el('select').click(); return true; },
-    clearSelection() { if (!checked.size && !onlySelected) return false; el('clear').click(); return true; },
+    onOpen(options) {
+      if (options?.tab) activateSubTab(options.tab);
+    },
+    focusSearch() {
+      if (activeSubTab !== 'list') return false;
+      search.focus();
+      search.select();
+      return true;
+    },
+    selectAll() {
+      if (activeSubTab !== 'list') return false;
+      const list = visibleFollows();
+      if (!list.length) return false;
+      list.forEach((user) => checked.add(String(user.mid)));
+      renderFollows();
+      return true;
+    },
+    clearSelection() {
+      if (activeSubTab !== 'list' || (!checked.size && !onlySelected)) return false;
+      el('clear').click();
+      return true;
+    },
   };
 }
 
 
-  // ==================== ui/views/fav-manager-view.js ====================
-function mountFavManagerView(view, { getOwner, setHeaderActions, setHeaderStatus }) {
-  view.innerHTML = `
-    <div class="bsm-view-toolbar">
-      <div class="bsm-row bsm-wrap">
-        <label>收藏夹 <select class="bsm-select" data-folder></select></label>
-        <button type="button" class="bsm-btn" data-refresh>刷新</button>
-        <button type="button" class="bsm-btn" data-create>新建收藏夹</button>
-        <button type="button" class="bsm-btn" data-edit>编辑</button>
-        <button type="button" class="bsm-btn bsm-btn-danger" data-remove>删除收藏夹</button>
-      </div>
-      <div class="bsm-row bsm-wrap">
-        <button type="button" class="bsm-btn" data-scan>跨夹搜索与去重</button>
-        <label><input type="checkbox" data-tags> 导出时包含视频标签</label>
-        <button type="button" class="bsm-btn" data-current-json>导出当前 JSON</button>
-        <button type="button" class="bsm-btn" data-csv>全部导出 CSV</button>
-        <button type="button" class="bsm-btn" data-json>全部导出 JSON</button>
-      </div>
-      <div data-stats role="status"></div>
-      <div class="bsm-row bsm-wrap">
-        <input type="search" class="bsm-input" data-search placeholder="标题、UP 主、BV / AV" aria-label="搜索当前收藏夹">
-        <select class="bsm-select" data-status aria-label="视频状态"><option value="all">全部状态</option><option value="valid">正常</option><option value="invalid">失效</option><option value="fixed">已修复</option><option value="hidden">隐藏</option></select>
-        <select class="bsm-select" data-zone aria-label="视频分区"></select>
-        <select class="bsm-select" data-sort aria-label="排序"><option value="fav_desc">最近收藏</option><option value="fav_asc">最早收藏</option><option value="pub_desc">最近发布</option><option value="play_desc">播放量</option><option value="title_asc">标题</option></select>
-        <select class="bsm-select" data-layout aria-label="显示方式"><option value="grid">网格</option><option value="list">列表</option></select>
+  // ==================== ui/views/fav-classifier-panels.js ====================
+function mountFavAiPanel(panel, { view, getOwner, onRefreshFolders, onDataMutated }) {
+  const ALL_SCOPE = '__ALL__';
+  panel.innerHTML = `
+    <div class="bsm-panel-scroll">
+      <div class="bsm-step-grid">
+        <section class="bsm-step-card">
+          <div class="bsm-step-header">
+            <span class="bsm-step-badge">1</span>
+            <div>
+              <div class="bsm-step-title">导出收藏与 AI 提示词</div>
+              <div class="bsm-step-desc">导出视频清单并复制提示词，交给任意 AI 生成分组 JSON</div>
+            </div>
+          </div>
+          <label class="bsm-field">
+            <span>导出范围 / 默认来源收藏夹</span>
+            <select class="bsm-select" data-source aria-label="AI 分组来源收藏夹"></select>
+          </label>
+          <label class="bsm-inline-check"><input type="checkbox" data-tags> 包含视频标签（导出更准，但需额外读取标签接口）</label>
+          <div class="bsm-row bsm-wrap">
+            <button type="button" class="bsm-btn bsm-btn-blue" data-export-csv>${ICONS.download} 导出 CSV</button>
+            <button type="button" class="bsm-btn" data-export-json>${ICONS.download} 导出 JSON</button>
+          </div>
+          <div class="bsm-step-divider"></div>
+          <div class="bsm-row bsm-wrap">
+            <button type="button" class="bsm-btn" data-copy-prompt>${ICONS.copy} 复制 AI 提示词</button>
+            <button type="button" class="bsm-btn bsm-btn-ghost" data-refresh>${ICONS.refresh} 刷新收藏夹</button>
+          </div>
+        </section>
+
+        <section class="bsm-step-card" data-import-card>
+          <div class="bsm-step-header">
+            <span class="bsm-step-badge is-blue">2</span>
+            <div>
+              <div class="bsm-step-title">导入分组方案 JSON</div>
+              <div class="bsm-step-desc">兼容 v1/v2 分组方案与导出 JSON，自动按收藏时间从旧到新写入</div>
+            </div>
+          </div>
+          <div class="bsm-file-dropzone" data-dropzone>
+            <div class="bsm-file-dropzone-row">
+              <div class="bsm-row">
+                <button type="button" class="bsm-btn bsm-btn-sm" data-pick-file>${ICONS.upload} 选择 JSON 文件</button>
+                <span class="bsm-file-dropzone-hint" data-file-label>或将 .json 文件拖入此处 / 直接粘贴</span>
+              </div>
+              <input type="file" accept=".json,application/json" data-file hidden>
+            </div>
+            <textarea rows="7" class="bsm-textarea" data-plan placeholder="粘贴 AI 生成的分组 JSON，或拖入 .json 文件..." spellcheck="false"></textarea>
+          </div>
+          <div class="bsm-row bsm-wrap">
+            <label>新建收藏夹 <select class="bsm-select" data-privacy><option value="1">私密</option><option value="0">公开</option></select></label>
+            <label class="bsm-inline-check"><input type="checkbox" data-strict-order> 严格逐条保序（~1.1s/条）</label>
+          </div>
+          <div class="bsm-row bsm-wrap">
+            <button type="button" class="bsm-btn bsm-btn-blue" data-preview>预览分组</button>
+            <button type="button" class="bsm-btn bsm-btn-primary" data-apply disabled>确认导入</button>
+          </div>
+          <div class="bsm-import-report" data-summary role="status"></div>
+          <section class="bsm-result-box" data-result hidden>
+            <h4>导入结果</h4>
+            <div data-result-text role="status" aria-live="polite"></div>
+            <details data-errors hidden><summary>查看错误详情</summary><ul></ul></details>
+            <div class="bsm-row bsm-wrap">
+              <button type="button" class="bsm-btn bsm-btn-sm" data-download>下载未导入 JSON</button>
+              <button type="button" class="bsm-btn bsm-btn-sm bsm-btn-primary" data-retry>重试未导入视频</button>
+            </div>
+          </section>
+        </section>
       </div>
     </div>
-    <div class="bsm-view-body">
-    <div data-media></div>
-    <button type="button" class="bsm-btn" data-more hidden>显示更多</button>
-    </div>
-    <div class="bsm-view-dock">
-      <div class="bsm-dock-group">
-        <label><input type="checkbox" data-select-all> 全选筛选结果</label>
-        <button type="button" class="bsm-btn bsm-btn-sm" data-invert>反选</button>
-        <button type="button" class="bsm-btn bsm-btn-sm" data-between>间选</button>
-        <button type="button" class="bsm-btn bsm-btn-sm" data-clear-sel>清空</button>
-        <button type="button" class="bsm-dock-pill" data-selection aria-pressed="false"></button>
-        <label>目标收藏夹 <select class="bsm-select" aria-label="目标收藏夹" data-target></select></label>
-        <button type="button" class="bsm-btn" data-copy>复制</button>
-        <button type="button" class="bsm-btn" data-move>移动</button>
-        <button type="button" class="bsm-btn" data-fix>修复失效所选</button>
-        <button type="button" class="bsm-btn bsm-btn-danger" data-delete>取消收藏</button>
-      </div>
-        </div>
   `;
+
+  const el = (key) => panel.querySelector('[data-' + key + ']');
+  const source = el('source');
+  const input = el('plan');
+  const privacy = el('privacy');
+  let owner = '';
+  let cachedFolders = [];
+  let userPickedScope = false;
+  let lastConcreteFid = '';
+  let preview = null;
+  let lastResult = null;
+
+  const queueKey = () => 'bsm:ai-import:pending:' + owner;
+  privacy.value = String(settingsStore.get('defaultAiImportPrivacy'));
+
+  function runPanelTask(label, task) {
+    const controller = createPauseController();
+    const progress = createProgressPanel(label, controller);
+    return runWorkbenchTask(view, () => task(controller, progress), { progress });
+  }
+
+  function renderResult() {
+    el('result').hidden = !lastResult;
+    if (!lastResult) return;
+    const { copied, restored, existing, failed, cancelled, interrupted, errors = [] } = lastResult;
+    el('result-text').textContent = interrupted
+      ? `上次导入未完成核对，有 ${failed} 条待核对或重试。`
+      : (cancelled ? '已中止。' : '') + `已复制 ${copied} 条，已恢复 ${restored} 条，原已收藏 ${existing} 条，待重试 ${failed} 条。`;
+    el('download').hidden = !failed;
+    el('retry').hidden = !failed;
+    const details = el('errors');
+    details.hidden = !errors.length;
+    details.querySelector('ul').replaceChildren(...errors.map(({ group, message }) => {
+      const li = document.createElement('li');
+      li.textContent = group ? group + '：' + message : message;
+      return li;
+    }));
+  }
+
+  function clearPreview() {
+    preview = null;
+    el('apply').disabled = true;
+    el('summary').textContent = '';
+  }
+
+  function setOwner(mid) {
+    if (!mid) return;
+    lastResult = gmStore.get('bsm:ai-import:pending:' + mid, mid === owner ? lastResult : null);
+    owner = mid;
+    renderResult();
+  }
+
+  function syncFolders(folders, preferredFid = '') {
+    cachedFolders = Array.isArray(folders) ? folders : [];
+    const options = [
+      ...cachedFolders.map((folder) => [`${folder.title}（${folder.media_count ?? 0}）`, folder.id]),
+      [`全部收藏夹（共 ${cachedFolders.length} 个）`, ALL_SCOPE],
+    ];
+    setWorkbenchOptions(source, options, '选择收藏夹');
+    if (preferredFid && preferredFid !== ALL_SCOPE) {
+      lastConcreteFid = String(preferredFid);
+    }
+    const validPreferred = preferredFid && cachedFolders.some((f) => String(f.id) === String(preferredFid))
+      ? String(preferredFid)
+      : '';
+    if ((!userPickedScope && validPreferred) || !source.value) {
+      source.value = validPreferred
+        || cachedFolders.find((f) => String(f.id) === getCurrentFavFidFromURL())?.id
+        || cachedFolders[0]?.id
+        || '';
+    }
+    if (source.value && source.value !== ALL_SCOPE) {
+      lastConcreteFid = String(source.value);
+    }
+  }
+
+  function resolveFallbackFid() {
+    if (source.value && source.value !== ALL_SCOPE) return String(source.value);
+    if (lastConcreteFid && cachedFolders.some((f) => String(f.id) === lastConcreteFid)) return lastConcreteFid;
+    return String(cachedFolders[0]?.id || '');
+  }
+
+  function loadPreview(sources, controller, progress, recoverMissing = false) {
+    return loadGroupingPlan(sources, {
+      mid: owner,
+      controller,
+      recoverMissing,
+      onProgress: ({ current, total }) => progress.update(`读取来源收藏夹 ${current}/${total}`, current, total),
+    });
+  }
+
+  async function lockImport(task) {
+    if (!navigator.locks) return task();
+    return navigator.locks.request(queueKey(), { ifAvailable: true }, async (lock) => {
+      if (!lock) throw new Error('另一标签页正在导入，请等待导入结束');
+      return task();
+    });
+  }
+
+  async function applyImport(sources, selectedPrivacy, controller, progress, prepared, isRetry = false) {
+    if (controller.cancelled) return;
+    const fallback = prepared ?? prepareGroupingPlan(sources, new Map());
+    const total = fallback.groups.reduce((sum, group) => sum + group.items.length, 0);
+    const interrupted = {
+      copied: 0, restored: 0, existing: 0, failed: total, interrupted: true, errors: [],
+      retryPlan: buildGroupingRetryPlan(fallback.groups, selectedPrivacy),
+    };
+    gmStore.set(queueKey(), interrupted);
+    try {
+      const current = prepared ?? await loadPreview(sources, controller, progress, isRetry);
+      lastResult = await applyGroupingPlan(current, {
+        mid: owner,
+        privacy: selectedPrivacy,
+        strictOrder: el('strict-order').checked,
+        controller,
+        onProgress: ({ current: done, total: groups, groupName }) => {
+          progress.update(`导入并核对 ${groupName}（${done}/${groups}）`, done, groups);
+        },
+      });
+      if (lastResult.failed) gmStore.set(queueKey(), lastResult);
+      else gmStore.del(queueKey());
+    } catch (err) {
+      lastResult = { ...interrupted, errors: [{ group: '', message: err.message }] };
+      gmStore.set(queueKey(), lastResult);
+    }
+    clearPreview();
+    renderResult();
+    if (lastResult && (lastResult.copied > 0 || lastResult.restored > 0)) {
+      await onDataMutated?.(controller, progress);
+    }
+  }
+
+  source.onchange = () => {
+    userPickedScope = true;
+    if (source.value && source.value !== ALL_SCOPE) lastConcreteFid = String(source.value);
+    clearPreview();
+  };
+  input.oninput = clearPreview;
+  bindJsonDropInput({
+    view,
+    dropZone: el('dropzone'),
+    textarea: input,
+    fileInput: el('file'),
+    triggerBtn: el('pick-file'),
+    fileLabelEl: el('file-label'),
+    onTextLoaded: () => {
+      clearPreview();
+      el('apply').disabled = !preview;
+    },
+  });
+
+  el('refresh').onclick = () => onRefreshFolders?.();
+
+  el('export-csv').onclick = () => runPanelTask('导出收藏 CSV', async (controller, progress) => {
+    const scope = source.value;
+    if (!scope) throw new Error('请先选择导出范围');
+    if (scope === ALL_SCOPE) {
+      const file = await exportAllFolders({
+        mid: await getOwner(),
+        format: 'csv',
+        controller,
+        includeTags: el('tags').checked,
+        onProgress: ({ folderTitle, videoCurrent, videoTotal }) => {
+          progress.update(`读取 ${folderTitle || '视频标签'} ${videoCurrent}/${videoTotal}`, videoCurrent, videoTotal);
+        },
+      });
+      await controller.waitIfPaused();
+      downloadTextFile(file.filename, file.content, file.mime);
+      showToast(`已导出全部收藏夹 → ${file.filename}`, 'success');
+      return;
+    }
+    const { videos } = await getFavVideos(scope, {
+      controller,
+      onProgress: ({ current, total }) => progress.update(`读取收藏 ${current}/${total}`, current, total),
+    });
+    if (el('tags').checked) {
+      await readTagsForExport(videos, {
+        controller,
+        onProgress: ({ current, total }) => progress.update(`读取标签 ${current}/${total}`, current, total),
+      });
+    }
+    await controller.waitIfPaused();
+    const filename = `bilibili_${scope}.csv`;
+    downloadTextFile(filename, '\uFEFF' + buildCSVText(sortVideosByFavTimeAsc(videos), scope), 'text/csv;charset=utf-8');
+    showToast(`已导出 ${videos.length} 条收藏 → ${filename}`, 'success');
+  });
+
+  el('export-json').onclick = () => runPanelTask('导出收藏 JSON', async (controller, progress) => {
+    const scope = source.value;
+    if (!scope) throw new Error('请先选择导出范围');
+    if (scope === ALL_SCOPE) {
+      const file = await exportAllFolders({
+        mid: await getOwner(),
+        format: 'json',
+        controller,
+        includeTags: el('tags').checked,
+        onProgress: ({ folderTitle, videoCurrent, videoTotal }) => {
+          progress.update(`读取 ${folderTitle || '视频标签'} ${videoCurrent}/${videoTotal}`, videoCurrent, videoTotal);
+        },
+      });
+      await controller.waitIfPaused();
+      downloadTextFile(file.filename, file.content, file.mime);
+      showToast(`已导出全部收藏夹 → ${file.filename}`, 'success');
+      return;
+    }
+    const { info, videos } = await getFavVideos(scope, {
+      controller,
+      onProgress: ({ current, total }) => progress.update(`读取收藏 ${current}/${total}`, current, total),
+    });
+    if (el('tags').checked) {
+      await readTagsForExport(videos, {
+        controller,
+        onProgress: ({ current, total }) => progress.update(`读取标签 ${current}/${total}`, current, total),
+      });
+    }
+    await controller.waitIfPaused();
+    const file = exportSingleFolderJSON(info || { id: scope, title: '收藏夹' }, videos);
+    downloadTextFile(file.filename, file.content, file.mime);
+    showToast(`已导出 ${videos.length} 条收藏 → ${file.filename}`, 'success');
+  });
+
+  el('copy-prompt').onclick = async () => {
+    if (await copyToClipboard(buildAiGroupingPrompt())) {
+      showToast('已复制收藏 AI 分组提示词', 'success');
+    } else {
+      showToast('复制失败，请检查剪贴板权限', 'error');
+    }
+  };
+
+  el('preview').onclick = () => runPanelTask('预览分组', async (controller, progress) => {
+    setOwner(await getOwner());
+    clearPreview();
+    const plan = JSON.parse(input.value.replace(/^\uFEFF/, '').trim());
+    const sources = validateGroupingPlan(plan, resolveFallbackFid());
+    if (plan.privacy === 0 || plan.privacy === 1) privacy.value = String(plan.privacy);
+    const prepared = await loadPreview(sources, controller, progress, plan.retry === true);
+    if (controller.cancelled) return;
+    const lines = prepared.groups.filter((group) => group.items.length).map((group) => {
+      const missing = group.items.length - group.videos.length - group.restorableBvids.length;
+      return `${group.name}：${group.videos.length} 条可复制，${group.restorableBvids.length} 条待恢复，${missing} 条在来源中未找到。`;
+    });
+    if (prepared.invalidBvidCount) lines.push(`跳过 ${prepared.invalidBvidCount} 个格式无效的 BV 号。`);
+    const totalPending = prepared.groups.reduce((sum, g) => sum + g.videos.length + g.restorableBvids.length, 0);
+    if (totalPending > 0) {
+      const strictHint = el('strict-order').checked
+        ? `（严格逐条保序，预计耗时约 ${Math.ceil((totalPending * 1.2) / 60)} 分钟）`
+        : '（连续同源分批保序）';
+      lines.push(`将按收藏时间从旧到新顺序写入，越新的在越后边${strictHint}。`);
+    }
+    lines.push(...prepared.errors.map(({ message }) => message));
+    el('summary').textContent = lines.join('\n') || '方案中没有待导入的视频。';
+    if (prepared.groups.some((group) => group.items.length)) {
+      preview = { sources, prepared };
+      el('apply').disabled = false;
+    }
+  }).then(() => { el('apply').disabled = !preview; });
+
+  el('apply').onclick = () => runPanelTask('导入分组', async (controller, progress) => {
+    if (!preview) return;
+    setOwner(await getOwner());
+    const selectedPrivacy = Number(privacy.value);
+    await lockImport(async () => {
+      const warning = gmStore.get(queueKey())?.failed ? '\n本次导入将替换之前保存的待重试记录。' : '';
+      if (!await confirmDialog('确认导入分组', '将按预览结果写入目标收藏夹。' + warning, { confirmText: '开始导入' })) return;
+      await applyImport(preview.sources, selectedPrivacy, controller, progress, preview.prepared);
+    });
+  });
+
+  el('retry').onclick = () => runPanelTask('重试未导入视频', async (controller, progress) => {
+    setOwner(await getOwner());
+    await lockImport(async () => {
+      lastResult = gmStore.get(queueKey(), null);
+      if (!lastResult?.failed) {
+        renderResult();
+        return;
+      }
+      const plan = lastResult.retryPlan;
+      await applyImport(validateGroupingPlan(plan), plan.privacy, controller, progress, null, true);
+    });
+  });
+
+  el('download').onclick = () => {
+    if (!lastResult?.failed) return;
+    downloadTextFile('bilibili_未导入视频.json', JSON.stringify(lastResult.retryPlan, null, 2), 'application/json;charset=utf-8');
+  };
+
+  return { syncFolders, setOwner };
+}
+
+function mountFavZonePanel(panel, { view, getOwner, onRefreshFolders, onDataMutated }) {
+  panel.innerHTML = `
+    <div class="bsm-panel-scroll">
+      <div class="bsm-step-grid is-zone">
+        <section class="bsm-step-card">
+          <div class="bsm-step-header">
+            <span class="bsm-step-badge">1</span>
+            <div>
+              <div class="bsm-step-title">分类规则配置</div>
+              <div class="bsm-step-desc">按 B 站视频主分区 / 子分区或自定义规则整理到对应收藏夹</div>
+            </div>
+          </div>
+          <label class="bsm-field">
+            <span>来源收藏夹</span>
+            <select class="bsm-select" data-zone-source aria-label="分区分类来源收藏夹"></select>
+          </label>
+          <div class="bsm-form-grid">
+            <label class="bsm-field">
+              <span>分类粒度</span>
+              <select class="bsm-select" data-granularity><option value="main">主分区</option><option value="sub">子分区</option></select>
+            </label>
+            <label class="bsm-field">
+              <span>写入方式</span>
+              <select class="bsm-select" data-mode><option value="copy">复制到新夹</option><option value="move">移动到新夹</option></select>
+            </label>
+            <label class="bsm-field">
+              <span>新建收藏夹权限</span>
+              <select class="bsm-select" data-zone-privacy><option value="0">公开</option><option value="1">私密</option></select>
+            </label>
+            <label class="bsm-field">
+              <span>开始序号 / 处理上限</span>
+              <div class="bsm-row">
+                <input class="bsm-input" type="number" min="1" value="1" data-start aria-label="开始序号" title="开始序号">
+                <input class="bsm-input" type="number" min="1" data-count aria-label="处理上限" title="处理上限">
+              </div>
+            </label>
+          </div>
+          <label class="bsm-field">
+            <span>自定义分组（可选，每行：分组名 = 分区1, 分区2）</span>
+            <textarea rows="4" class="bsm-textarea" data-custom placeholder="例如：&#10;学习资料 = 知识, 科技&#10;游戏动画 = 游戏, 动画, 番剧"></textarea>
+          </label>
+        </section>
+
+        <section class="bsm-step-card">
+          <div class="bsm-step-header">
+            <span class="bsm-step-badge is-blue">2</span>
+            <div>
+              <div class="bsm-step-title">执行分类与安全备份</div>
+              <div class="bsm-step-desc">建议首次移动前先备份当前收藏夹</div>
+            </div>
+          </div>
+          <label class="bsm-inline-check"><input type="checkbox" data-reuse checked> 复用已有同名自定义收藏夹</label>
+          <label class="bsm-inline-check"><input type="checkbox" data-auto checked> 自动分类其余未命中自定义规则的视频</label>
+          <label class="bsm-inline-check"><input type="checkbox" data-skip-details> 跳过分区详情读取（更快，仅用已有分区信息）</label>
+          <div class="bsm-row bsm-wrap">
+            <button type="button" class="bsm-btn bsm-btn-primary" data-classify>执行分区分类</button>
+            <button type="button" class="bsm-btn bsm-btn-ghost" data-refresh>${ICONS.refresh} 刷新收藏夹</button>
+          </div>
+          <div class="bsm-import-report" data-zone-report role="status"></div>
+          <div class="bsm-step-divider"></div>
+          <div class="bsm-step-title" style="font-size:13px;">备份来源收藏夹</div>
+          <div class="bsm-row bsm-wrap">
+            <label>备份权限 <select class="bsm-select" data-backup-privacy><option value="1">私密</option><option value="0">公开</option></select></label>
+            <button type="button" class="bsm-btn" data-backup>备份当前收藏夹</button>
+          </div>
+        </section>
+      </div>
+    </div>
+  `;
+
+  const el = (key) => panel.querySelector('[data-' + key + ']');
+  const zoneSource = el('zone-source');
+  let userPickedSource = false;
+
+  el('zone-privacy').value = String(settingsStore.get('defaultClassifyPrivacy'));
+  el('backup-privacy').value = String(settingsStore.get('defaultBackupPrivacy'));
+  el('granularity').value = settingsStore.get('useMainZone') ? 'main' : 'sub';
+  el('skip-details').checked = settingsStore.get('skipDetailFetch');
+  el('count').value = settingsStore.get('maxProcessCount');
+
+  function runPanelTask(label, task) {
+    const controller = createPauseController();
+    const progress = createProgressPanel(label, controller);
+    return runWorkbenchTask(view, () => task(controller, progress), { progress });
+  }
+
+  function syncFolders(folders, preferredFid = '') {
+    const list = Array.isArray(folders) ? folders : [];
+    const options = list.map((folder) => [`${folder.title}（${folder.media_count ?? 0}）`, folder.id]);
+    setWorkbenchOptions(zoneSource, options, '选择收藏夹');
+    const validPreferred = preferredFid && list.some((f) => String(f.id) === String(preferredFid))
+      ? String(preferredFid)
+      : '';
+    if ((!userPickedSource && validPreferred) || !zoneSource.value) {
+      zoneSource.value = validPreferred
+        || list.find((f) => String(f.id) === getCurrentFavFidFromURL())?.id
+        || list[0]?.id
+        || '';
+    }
+  }
+
+  zoneSource.onchange = () => {
+    userPickedSource = true;
+  };
+  el('refresh').onclick = () => onRefreshFolders?.();
+
+  async function readZoneVideos(controller, progress, limit = Infinity) {
+    if (!zoneSource.value) throw new Error('请先选择来源收藏夹');
+    return getFavVideos(zoneSource.value, {
+      maxCount: limit,
+      controller,
+      onProgress: ({ current, total }) => progress.update(`读取收藏 ${current}/${total}`, current, total),
+    });
+  }
+
+  el('classify').onclick = () => runPanelTask('按分区分类', async (controller, progress) => {
+    const start = el('start').valueAsNumber;
+    const count = el('count').valueAsNumber;
+    if (![start, count].every((value) => Number.isSafeInteger(value) && value > 0)) {
+      throw new Error('请填写有效的开始序号和处理上限');
+    }
+    const mode = el('mode').value;
+    const useMainZone = el('granularity').value === 'main';
+    const customGroups = el('custom').value.split(/\r?\n/).filter((line) => line.trim()).map((line) => {
+      const [name, names] = line.split(/[=＝]/);
+      const zones = names?.split(/[,，、]/).map((zone) => zone.trim()).filter(Boolean);
+      if (!name.trim() || !zones?.length) throw new Error('自定义分组格式有误：' + line);
+      return { name: name.trim(), zones, useExisting: el('reuse').checked };
+    });
+    const read = await readZoneVideos(controller, progress, start - 1 + count);
+    const videos = read.videos.slice(start - 1);
+    if (!videos.length) throw new Error('指定范围内没有视频');
+    let enrichInfo = { failed: 0, rateLimited: false };
+    if (!el('skip-details').checked) {
+      let pendingForDetail = videos;
+      if (useMainZone) {
+        const upMid = getOwner ? await getOwner() : '';
+        const partRes = await enrichZonesByPartitions(videos, {
+          mediaId: zoneSource.value,
+          upMid,
+          controller,
+          useMainZone: true,
+          onProgress: ({ current, total, partitionName }) => {
+            progress.update(`极速扫描分区「${partitionName}」${current}/${total}`, current, total);
+          },
+        });
+        if (partRes.rateLimited) {
+          enrichInfo = { failed: partRes.remaining, rateLimited: true };
+          pendingForDetail = [];
+        } else {
+          pendingForDetail = videos.filter((v) =>
+            v.title !== '已失效视频' && Number(v.attr) !== 9 && Number(v.attr) !== 1
+            && (!v.tname || v.tname === '未知分区'));
+        }
+      }
+      if (pendingForDetail.length) {
+        enrichInfo = await enrichVideoDetails(pendingForDetail, {
+          concurrency: settingsStore.get('infoConcurrency') || 2,
+          controller,
+          useMainZone,
+          onProgress: ({ current, total, failed, rateLimited }) => {
+            const suffix = rateLimited ? '（已触发 412 限流并熔断）' : (failed ? `，失败 ${failed}` : '');
+            progress.update(`补充读取分区详情 ${current}/${total}${suffix}`, current, total);
+          },
+        });
+      }
+    }
+    const readyCount = videos.filter((v) => !v._detailFailed && v.title !== '已失效视频' && Number(v.attr) !== 9).length;
+    if (readyCount === 0) {
+      throw new Error(
+        enrichInfo.rateLimited
+          ? '触发 B 站风控（HTTP 412），未能读取到视频分区，请等待 1~5 分钟后再试'
+          : '未能获取到有效视频分区，已中止分类（避免误归入「未知分区」）',
+      );
+    }
+    const warnLine = enrichInfo.failed
+      ? `\n⚠️ 有 ${enrichInfo.failed} 条视频未能获取分区${enrichInfo.rateLimited ? '（已触发 412 限流并自动熔断）' : ''}，将自动跳过，不会误归入「未知分区」。`
+      : '';
+    if (!await confirmDialog('执行分区分类', `将${mode === 'move' ? '移动' : '复制'} ${readyCount} 条已获取分区的视频。${warnLine}`)) return;
+    const result = await runZoneClassification({
+      videos,
+      sourceFid: zoneSource.value,
+      mode,
+      customGroups,
+      useMainZone,
+      autoClassifyRest: el('auto').checked,
+      skipFailedDetails: true,
+      privacy: Number(el('zone-privacy').value),
+      controller,
+      onProgress: ({ current, total, folderName }) => progress.update(folderName, current, total),
+    });
+    el('zone-report').textContent = `分类完成：成功 ${result.succeeded} 条，跳过 ${result.skipped} 条，失败 ${result.failed} 条。`;
+    if (result.succeeded > 0) {
+      await onDataMutated?.(controller, progress);
+    }
+  });
+
+  el('backup').onclick = () => runPanelTask('备份当前收藏夹', async (controller, progress) => {
+    const { videos, info } = await readZoneVideos(controller, progress);
+    if (!await confirmDialog('备份当前收藏夹', `将创建新收藏夹并尝试复制 ${videos.length} 条视频。`)) return;
+    const result = await backupFavFolder({
+      sourceFid: zoneSource.value,
+      sourceTitle: info?.title || '收藏夹',
+      videos,
+      controller,
+      privacy: Number(el('backup-privacy').value),
+    });
+    el('zone-report').textContent = `已创建「${result.folderName}」，备份 ${result.succeeded.length} 条，失败 ${result.failed.length} 条。`;
+    await onDataMutated?.(controller, progress);
+  });
+
+  return { syncFolders };
+}
+
+
+  // ==================== ui/views/fav-manager-view.js ====================
+function mountFavManagerView(view, { getOwner, setHeaderTabs, setHeaderActions, setHeaderStatus }) {
+  view.innerHTML = `
+    <div class="bsm-subview" data-subpanel="list">
+      <div class="bsm-split-view">
+        <aside class="bsm-rail" aria-label="收藏夹列表">
+          <div class="bsm-rail-header">
+            <span class="bsm-rail-title">收藏夹</span>
+            <div class="bsm-rail-actions">
+              <button type="button" class="bsm-icon-btn" data-refresh title="刷新收藏夹" aria-label="刷新收藏夹">${ICONS.refresh}</button>
+              <button type="button" class="bsm-icon-btn" data-create title="新建收藏夹" aria-label="新建收藏夹">${ICONS.plus}</button>
+            </div>
+          </div>
+          <div class="bsm-rail-list" data-folder-rail></div>
+        </aside>
+        <div class="bsm-split-main">
+          <div class="bsm-filter-bar">
+            <div class="bsm-filter-row">
+              <input type="search" class="bsm-input bsm-search-input" data-search placeholder="搜索标题、UP 主、BV / AV" aria-label="搜索当前收藏夹">
+              <select class="bsm-select" data-status aria-label="视频状态">
+                <option value="all">全部状态</option>
+                <option value="valid">正常</option>
+                <option value="invalid">失效</option>
+                <option value="fixed">已修复</option>
+                <option value="hidden">隐藏</option>
+              </select>
+              <select class="bsm-select" data-zone aria-label="视频分区"></select>
+              <select class="bsm-select" data-sort aria-label="排序">
+                <option value="fav_desc">最近收藏</option>
+                <option value="fav_asc">最早收藏</option>
+                <option value="pub_desc">最近发布</option>
+                <option value="play_desc">播放量</option>
+                <option value="title_asc">标题</option>
+              </select>
+              <div class="bsm-layout-toggle" role="group" aria-label="显示方式">
+                <button type="button" data-layout-btn="grid" title="网格视图" aria-label="网格视图">${ICONS.grid}</button>
+                <button type="button" data-layout-btn="list" title="列表视图" aria-label="列表视图">${ICONS.list}</button>
+              </div>
+            </div>
+          </div>
+          <div class="bsm-list-subbar">
+            <div class="bsm-list-subbar-left">
+              <label class="bsm-inline-check"><input type="checkbox" data-select-all> 全选筛选</label>
+              <button type="button" class="bsm-btn bsm-btn-sm bsm-btn-ghost" data-invert>反选</button>
+              <button type="button" class="bsm-btn bsm-btn-sm bsm-btn-ghost" data-between>间选</button>
+            </div>
+            <div class="bsm-list-subbar-stats" data-stats role="status"></div>
+          </div>
+          <div class="bsm-view-body">
+            <div data-media></div>
+            <button type="button" class="bsm-btn" data-more hidden>显示更多</button>
+          </div>
+          <div class="bsm-view-dock bsm-dock-contextual" data-dock hidden>
+            <div class="bsm-dock-group">
+              <button type="button" class="bsm-dock-pill" data-selection aria-pressed="false"></button>
+              <button type="button" class="bsm-btn bsm-btn-sm bsm-btn-ghost" data-clear-sel>清空</button>
+            </div>
+            <div class="bsm-dock-group">
+              <select class="bsm-select" aria-label="目标收藏夹" data-target></select>
+              <button type="button" class="bsm-btn bsm-btn-sm" data-copy>复制</button>
+              <button type="button" class="bsm-btn bsm-btn-sm" data-move>移动</button>
+              <button type="button" class="bsm-btn bsm-btn-sm" data-fix>修复失效</button>
+              <button type="button" class="bsm-btn bsm-btn-sm bsm-btn-danger" data-delete>取消收藏</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="bsm-subview" data-subpanel="ai" hidden></div>
+    <div class="bsm-subview" data-subpanel="zones" hidden></div>
+    <div hidden data-header-staging>
+      <button type="button" class="bsm-btn bsm-btn-sm" data-scan-zones title="通过 B 站官方分区接口批量补全当前列表的视频分区（带本地缓存）">补全分区</button>
+      <button type="button" class="bsm-btn bsm-btn-sm" data-scan>跨夹搜索与去重</button>
+      <label class="bsm-dropdown-check"><input type="checkbox" data-tags> 导出时包含视频标签</label>
+      <button type="button" class="bsm-btn" data-current-json>导出当前 JSON</button>
+      <button type="button" class="bsm-btn" data-csv>全部导出 CSV</button>
+      <button type="button" class="bsm-btn" data-json>全部导出 JSON</button>
+    </div>
+  `;
+
   const headerControls = new Map();
-  const el = (key) => headerControls.get(key) || view.querySelector('[data-' + key + ']');
+  const listPanel = view.querySelector('[data-subpanel="list"]');
+  const headerStaging = view.querySelector('[data-header-staging]');
+  const el = (key) => headerControls.get(key) || listPanel.querySelector('[data-' + key + ']') || headerStaging?.querySelector('[data-' + key + ']');
   const headerControl = (key) => {
-    const node = el(key);
+    const node = headerStaging?.querySelector('[data-' + key + ']') || el(key);
     headerControls.set(key, node);
     return node;
   };
-  const folderSelect = el('folder');
-  const statsLine = el('stats');
-  if (setHeaderStatus) statsLine.remove();
   const ALL_FOLDERS_KEY = '__ALL__';
+  let activeSubTab = 'list';
   let folders = [];
   let videos = [];
-  let selectedFolder;
+  let currentFolderKey = '';
+  let selectedFolder = null;
+  let layoutMode = uiPrefsStore.get('favLayout', 'grid') === 'list' ? 'list' : 'grid';
   let limit = 60;
   let checked = new Set();
   let onlySelected = false;
@@ -10258,8 +12494,20 @@ function mountFavManagerView(view, { getOwner, setHeaderActions, setHeaderStatus
   let favDragSelecting = false;
   let favDragTarget = true;
   let favDragSuppressClick = false;
-  const isAllMode = () => folderSelect.value === ALL_FOLDERS_KEY;
+  let listHeaderNodes = [];
+
+  const isAllMode = () => currentFolderKey === ALL_FOLDERS_KEY;
   const videoSelectionKey = (v) => `${v._sourceFid || ''}:${v._avid || v.id || ''}`;
+
+  setHeaderStatus?.('');
+
+  function syncLayoutButtons() {
+    for (const btn of view.querySelectorAll('[data-layout-btn]')) {
+      const active = btn.dataset.layoutBtn === layoutMode;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-pressed', String(active));
+    }
+  }
 
   function filteredVideos() {
     return sortFavVideos(filterFavVideos(onlySelected ? videos.filter((v) => checked.has(videoSelectionKey(v))) : videos, {
@@ -10275,6 +12523,7 @@ function mountFavManagerView(view, { getOwner, setHeaderActions, setHeaderStatus
     el('selection').classList.toggle('active', onlySelected);
     el('selection').setAttribute('aria-pressed', String(onlySelected));
     el('selection').disabled = !checked.size && !onlySelected;
+    el('dock').hidden = !checked.size && !onlySelected;
     for (const key of ['clear-sel', 'copy', 'move', 'fix', 'delete']) el(key).disabled = !checked.size;
   }
 
@@ -10306,7 +12555,7 @@ function mountFavManagerView(view, { getOwner, setHeaderActions, setHeaderStatus
     for (const text of [
       video._folderTitle ? `所属收藏夹：${video._folderTitle}` : '',
       video._displayAuthor,
-      video.classTname,
+      video.classTname && video.classTname !== '未知分区' ? `分区：${video.classTname}` : '',
       video.intro,
       video.bvid,
       'av' + video._avid,
@@ -10328,7 +12577,7 @@ function mountFavManagerView(view, { getOwner, setHeaderActions, setHeaderStatus
 
   function renderFavorites() {
     const filtered = filteredVideos();
-    const grid = el('layout').value === 'grid';
+    const grid = layoutMode === 'grid';
     const media = el('media');
     media.className = grid ? 'bsm-video-grid' : 'bsm-video-list';
     const allMode = isAllMode();
@@ -10415,7 +12664,7 @@ function mountFavManagerView(view, { getOwner, setHeaderActions, setHeaderStatus
         chip.classList.add('bsm-chip-btn');
         filters.append(chip);
       };
-      if (video.classTname && [...el('zone').options].some(({ value }) => value === video.classTname)) {
+      if (video.classTname && video.classTname !== '未知分区' && [...el('zone').options].some(({ value }) => value === video.classTname)) {
         addFilter(video.classTname, 'zone', video.classTname);
       }
       if (video._isHidden) addFilter('隐藏', 'status', 'hidden');
@@ -10455,26 +12704,112 @@ function mountFavManagerView(view, { getOwner, setHeaderActions, setHeaderStatus
     renderSelection(filtered);
   }
 
+  function renderFolderRail() {
+    const rail = el('folder-rail');
+    rail.replaceChildren();
+    const totalCount = folders.reduce((sum, f) => sum + Number(f.media_count || 0), 0);
+
+    const makeRailRow = ({ key, title, count, isPrivate = false, folder = null }) => {
+      const item = document.createElement('div');
+      item.className = 'bsm-rail-item' + (String(currentFolderKey) === String(key) ? ' active' : '') + (folder ? '' : ' no-actions');
+      const mainBtn = document.createElement('button');
+      mainBtn.type = 'button';
+      mainBtn.className = 'bsm-rail-item-btn';
+      mainBtn.title = title;
+      mainBtn.setAttribute('aria-pressed', String(String(currentFolderKey) === String(key)));
+      const nameSpan = document.createElement('span');
+      nameSpan.className = 'bsm-rail-item-name';
+      nameSpan.textContent = title;
+      mainBtn.append(nameSpan);
+      if (isPrivate) {
+        const lock = document.createElement('span');
+        lock.className = 'bsm-rail-item-lock';
+        lock.title = '私密收藏夹';
+        lock.innerHTML = ICONS.lock;
+        mainBtn.append(lock);
+      }
+      mainBtn.onclick = () => {
+        if (String(currentFolderKey) === String(key)) return;
+        currentFolderKey = String(key);
+        renderFolderRail();
+        syncClassifierPanels();
+        void runFavoritesTask('读取收藏夹', loadFolder);
+      };
+
+      const countSpan = document.createElement('span');
+      countSpan.className = 'bsm-rail-item-count';
+      countSpan.textContent = String(count);
+      item.append(mainBtn, countSpan);
+
+      if (folder) {
+        const actions = document.createElement('div');
+        actions.className = 'bsm-rail-item-actions';
+        const editBtn = document.createElement('button');
+        editBtn.type = 'button';
+        editBtn.className = 'bsm-icon-btn';
+        editBtn.title = '编辑收藏夹';
+        editBtn.setAttribute('aria-label', '编辑收藏夹 ' + folder.title);
+        editBtn.innerHTML = ICONS.edit;
+        editBtn.onclick = (e) => {
+          e.stopPropagation();
+          void handleEditFolder(folder);
+        };
+        const delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.className = 'bsm-icon-btn is-danger';
+        delBtn.title = '删除收藏夹';
+        delBtn.setAttribute('aria-label', '删除收藏夹 ' + folder.title);
+        delBtn.innerHTML = ICONS.trash;
+        delBtn.onclick = (e) => {
+          e.stopPropagation();
+          void handleRemoveFolder(folder);
+        };
+        actions.append(editBtn, delBtn);
+        item.append(actions);
+      }
+      return item;
+    };
+
+    rail.append(makeRailRow({ key: ALL_FOLDERS_KEY, title: `全部收藏夹 (${folders.length})`, count: totalCount }));
+    if (folders.length) {
+      const divider = document.createElement('div');
+      divider.className = 'bsm-rail-divider';
+      rail.append(divider);
+    }
+    for (const folder of folders) {
+      rail.append(makeRailRow({
+        key: String(folder.id),
+        title: folder.title,
+        count: folder.media_count ?? 0,
+        isPrivate: isFolderPrivate(folder),
+        folder,
+      }));
+    }
+  }
+
   function setVideos(raw, alreadyDecorated = false) {
     videos = alreadyDecorated
       ? raw
       : decorateFavVideos(raw, { folderId: selectedFolder?.id, folderTitle: selectedFolder?.title });
     const stats = computeFavStats(videos);
     const statusText = `${isAllMode() ? `全部 ${folders.length} 个收藏夹 · ` : ''}共 ${stats.total} 条 · 失效 ${stats.invalidCount} · 已修复 ${stats.fixedCount} · 隐藏 ${stats.hiddenCount}`;
-    if (setHeaderStatus) setHeaderStatus(statusText);
-    else statsLine.textContent = statusText;
+    el('stats').textContent = statusText;
     setWorkbenchOptions(el('zone'), stats.zones.map(({ name, count }) => [name + '（' + count + '）', name]), '全部分区');
     renderFavorites();
   }
 
+  function syncClassifierPanels() {
+    const preferredFid = !isAllMode() ? currentFolderKey : '';
+    favAiPanel.syncFolders(folders, preferredFid);
+    favZonePanel.syncFolders(folders, preferredFid);
+  }
+
   async function loadFolder(controller, progress) {
     const allMode = isAllMode();
-    selectedFolder = allMode ? null : folders.find(({ id }) => String(id) === folderSelect.value);
-    el('edit').disabled = allMode;
-    el('remove').disabled = allMode;
+    selectedFolder = allMode ? null : folders.find(({ id }) => String(id) === String(currentFolderKey));
     setWorkbenchOptions(
       el('target'),
-      (allMode ? folders : folders.filter(({ id }) => String(id) !== folderSelect.value))
+      (allMode ? folders : folders.filter(({ id }) => String(id) !== String(currentFolderKey)))
         .map((folder) => [folder.title, folder.id]),
       '目标收藏夹',
     );
@@ -10495,25 +12830,25 @@ function mountFavManagerView(view, { getOwner, setHeaderActions, setHeaderStatus
       return;
     }
     if (!selectedFolder) return;
-    const { info, videos: raw } = await getFavVideos(selectedFolder.id, { controller, onProgress: ({ current, total }) => {
-      progress.update(`读取视频 ${current}/${total}`, current, total);
-    } });
+    const { info, videos: raw } = await getFavVideos(selectedFolder.id, {
+      controller,
+      onProgress: ({ current, total }) => {
+        progress.update(`读取视频 ${current}/${total}`, current, total);
+      },
+    });
     if (info) selectedFolder = { ...selectedFolder, ...info };
     setVideos(raw);
   }
 
-  async function refreshFavorites(controller, progress, selectedId = folderSelect.value || getCurrentFavFidFromURL()) {
-    folders = await getUserFavLists(await getOwner());
-    const options = [
-      [`全部收藏夹（汇总，共 ${folders.length} 个）`, ALL_FOLDERS_KEY],
-      ...folders.map((folder) => [
-        `${folder.title}（${isFolderPrivate(folder) ? '私密' : '公开'}，${folder.media_count ?? 0} 条）`, folder.id,
-      ]),
-    ];
-    setWorkbenchOptions(folderSelect, options, '选择收藏夹');
-    folderSelect.value = selectedId === ALL_FOLDERS_KEY
+  async function refreshFavorites(controller, progress, selectedId = currentFolderKey || getCurrentFavFidFromURL()) {
+    const mid = await getOwner();
+    favAiPanel.setOwner(mid);
+    folders = await getUserFavLists(mid);
+    currentFolderKey = selectedId === ALL_FOLDERS_KEY
       ? ALL_FOLDERS_KEY
-      : (folders.find(({ id }) => String(id) === String(selectedId))?.id ?? folders[0]?.id ?? '');
+      : String(folders.find(({ id }) => String(id) === String(selectedId))?.id ?? folders[0]?.id ?? '');
+    renderFolderRail();
+    syncClassifierPanels();
     await loadFolder(controller, progress);
   }
 
@@ -10536,33 +12871,115 @@ function mountFavManagerView(view, { getOwner, setHeaderActions, setHeaderStatus
     name.value = folder?.title || '';
     intro.value = folder?.intro || '';
     privacy.value = isFolderPrivate(folder) ? '1' : '0';
-    return openModal({ title: folder ? '编辑收藏夹' : '新建收藏夹', bodyNode: form, buttons: [
-      { label: '保存', variant: 'primary', onClick: () => {
-        if (!name.value.trim()) {
-          name.focus();
-          return false;
-        }
-        return { title: name.value.trim(), intro: intro.value, privacy: Number(privacy.value) };
-      } },
-    ] });
+    return openModal({
+      title: folder ? '编辑收藏夹' : '新建收藏夹',
+      bodyNode: form,
+      buttons: [
+        {
+          label: '保存',
+          variant: 'primary',
+          onClick: () => {
+            if (!name.value.trim()) {
+              name.focus();
+              return false;
+            }
+            return { title: name.value.trim(), intro: intro.value, privacy: Number(privacy.value) };
+          },
+        },
+      ],
+    });
   }
 
-  for (const [key, pref] of [['sort', 'favSort'], ['layout', 'favLayout']]) {
-    const select = el(key);
-    const saved = uiPrefsStore.get(pref, select.value);
-    if ([...select.options].some(({ value }) => value === saved)) select.value = saved;
-    select.addEventListener('change', () => uiPrefsStore.set(pref, select.value));
+  function handleEditFolder(folder) {
+    return runFavoritesTask('编辑收藏夹', async (controller, progress) => {
+      if (!folder) throw new Error('请先选择收藏夹');
+      const values = await editSelectedFolder(folder);
+      if (!values) return;
+      await controller.waitIfPaused();
+      await editFolder(folder.id, values);
+      await refreshFavorites(controller, progress);
+    });
   }
+
+  function handleRemoveFolder(folder) {
+    return runFavoritesTask('删除收藏夹', async (controller, progress) => {
+      if (!folder) throw new Error('请先选择收藏夹');
+      if (!await confirmDialog('删除收藏夹', `确定删除「${folder.title}」及其中的收藏记录？`, { danger: true })) return;
+      await controller.waitIfPaused();
+      await deleteFolder(folder.id);
+      await refreshFavorites(controller, progress);
+    });
+  }
+
+  // Mount integrated AI & Zone sub-panels
+  const favAiPanel = mountFavAiPanel(view.querySelector('[data-subpanel="ai"]'), {
+    view,
+    getOwner,
+    onRefreshFolders: () => runFavoritesTask('刷新收藏夹', refreshFavorites),
+    onDataMutated: (controller, progress) => refreshFavorites(controller, progress),
+  });
+
+  const favZonePanel = mountFavZonePanel(view.querySelector('[data-subpanel="zones"]'), {
+    view,
+    getOwner,
+    onRefreshFolders: () => runFavoritesTask('刷新收藏夹', refreshFavorites),
+    onDataMutated: (controller, progress) => refreshFavorites(controller, progress),
+  });
+
+  function syncTopbarActionsForTab() {
+    if (!setHeaderActions) return;
+    if (activeSubTab === 'list') setHeaderActions(...listHeaderNodes);
+    else setHeaderActions();
+  }
+
+  function activateSubTab(tabId) {
+    const resolved = ['list', 'ai', 'zones'].includes(tabId) ? tabId : 'list';
+    activeSubTab = resolved;
+    subTabs.setActive(resolved, { silent: true });
+    for (const panel of view.querySelectorAll('[data-subpanel]')) {
+      panel.hidden = panel.dataset.subpanel !== resolved;
+    }
+    syncTopbarActionsForTab();
+    if (resolved !== 'list') syncClassifierPanels();
+  }
+
+  const subTabs = createSegmentedTabs({
+    ariaLabel: '收藏管理子视图',
+    tabs: [
+      { id: 'list', label: '收藏列表' },
+      { id: 'ai', label: 'AI 分组' },
+      { id: 'zones', label: '按分区分类' },
+    ],
+    active: 'list',
+    onChange: activateSubTab,
+  });
+  setHeaderTabs?.(subTabs.el);
+
+  // Restore sort & layout prefs
+  const sortSelect = el('sort');
+  const savedSort = uiPrefsStore.get('favSort', sortSelect.value);
+  if ([...sortSelect.options].some(({ value }) => value === savedSort)) sortSelect.value = savedSort;
+  sortSelect.addEventListener('change', () => uiPrefsStore.set('favSort', sortSelect.value));
+  syncLayoutButtons();
+  for (const btn of view.querySelectorAll('[data-layout-btn]')) {
+    btn.onclick = () => {
+      layoutMode = btn.dataset.layoutBtn;
+      uiPrefsStore.set('favLayout', layoutMode);
+      syncLayoutButtons();
+      renderFavorites();
+    };
+  }
+
   const onFavFilterChange = () => {
     limit = 60;
     renderFavorites();
   };
   el('search').oninput = debounce(onFavFilterChange);
-  for (const key of ['status', 'zone', 'sort', 'layout']) {
-    const control = el(key);
-    control.addEventListener('change', onFavFilterChange);
+  for (const key of ['status', 'zone', 'sort']) {
+    el(key).addEventListener('change', onFavFilterChange);
   }
   bindAutoLoadMore(el('more'), () => { limit += 60; renderFavorites(); });
+
   el('select-all').onchange = () => {
     const adding = el('select-all').checked;
     for (const video of filteredVideos()) {
@@ -10594,14 +13011,16 @@ function mountFavManagerView(view, { getOwner, setHeaderActions, setHeaderStatus
   };
   el('clear-sel').onclick = () => { checked.clear(); onlySelected = false; lastCheckedKey = ''; renderFavorites(); };
   el('selection').onclick = () => { onlySelected = !onlySelected; renderFavorites(); };
+
   const selectAll = () => {
+    if (activeSubTab !== 'list') return false;
     const list = filteredVideos();
     if (!list.length) return false;
     list.forEach((video) => checked.add(videoSelectionKey(video)));
     renderFavorites();
     return true;
   };
-  folderSelect.onchange = () => runFavoritesTask('读取收藏夹', loadFolder);
+
   el('refresh').onclick = () => runFavoritesTask('刷新收藏夹', refreshFavorites);
   el('create').onclick = () => runFavoritesTask('新建收藏夹', async (controller, progress) => {
     const values = await editSelectedFolder();
@@ -10610,21 +13029,7 @@ function mountFavManagerView(view, { getOwner, setHeaderActions, setHeaderStatus
     const folder = await createFolder(values.title, values);
     await refreshFavorites(controller, progress, folder.id);
   });
-  el('edit').onclick = () => runFavoritesTask('编辑收藏夹', async (controller, progress) => {
-    if (!selectedFolder) throw new Error('请先选择收藏夹');
-    const values = await editSelectedFolder(selectedFolder);
-    if (!values) return;
-    await controller.waitIfPaused();
-    await editFolder(selectedFolder.id, values);
-    await refreshFavorites(controller, progress);
-  });
-  el('remove').onclick = () => runFavoritesTask('删除收藏夹', async (controller, progress) => {
-    if (!selectedFolder) throw new Error('请先选择收藏夹');
-    if (!await confirmDialog('删除收藏夹', `确定删除「${selectedFolder.title}」及其中的收藏记录？`, { danger: true })) return;
-    await controller.waitIfPaused();
-    await deleteFolder(selectedFolder.id);
-    await refreshFavorites(controller, progress);
-  });
+
   for (const [action, label] of [['copy', '复制'], ['move', '移动'], ['delete', '取消收藏']]) {
     el(action).onclick = () => runFavoritesTask(label, async (controller, progress) => {
       if ((!selectedFolder && !isAllMode()) || !checked.size) throw new Error('请先选择视频');
@@ -10654,12 +13059,14 @@ function mountFavManagerView(view, { getOwner, setHeaderActions, setHeaderStatus
       await refreshFavorites(controller, progress);
     });
   }
+
   el('fix').onclick = () => runFavoritesTask('修复失效视频', async (controller, progress) => {
     const invalid = videos.filter((video) => checked.has(videoSelectionKey(video)) && video._isInvalid);
     if (!invalid.length) throw new Error('请选择至少一条失效视频');
     await fixInvalidVideos(invalid, { controller, onProgress: ({ done, total }) => progress.update(`已查询 ${done}/${total}`, done, total) });
     setVideos(videos);
   });
+
   el('current-json').onclick = () => runFavoritesTask('导出当前 JSON', async (controller, progress) => {
     if (!videos.length) throw new Error('当前列表没有可导出的视频');
     if (el('tags').checked) {
@@ -10684,6 +13091,7 @@ function mountFavManagerView(view, { getOwner, setHeaderActions, setHeaderStatus
     const file = exportSingleFolderJSON(selectedFolder, videos);
     downloadTextFile(file.filename, file.content, file.mime);
   });
+
   for (const format of ['csv', 'json']) {
     el(format).onclick = () => runFavoritesTask('导出全部收藏夹', async (controller, progress) => {
       const file = await exportAllFolders({
@@ -10694,6 +13102,131 @@ function mountFavManagerView(view, { getOwner, setHeaderActions, setHeaderStatus
       downloadTextFile(file.filename, file.content, file.mime);
     });
   }
+
+  el('scan-zones').onclick = () => runFavoritesTask('补全视频分区', async (controller, progress) => {
+    const validVideos = videos.filter((v) => !v._isInvalid);
+    if (!validVideos.length) throw new Error('当前列表没有可补全分区的有效视频');
+    const unknownVideos = validVideos.filter((v) => !v.classTname || v.classTname === '未知分区');
+
+    const bodyNode = document.createElement('div');
+    bodyNode.className = 'bsm-stack';
+    bodyNode.innerHTML = `
+      <div class="bsm-muted" style="font-size:12.5px;">
+        当前列表有效视频 ${validVideos.length} 条，其中已识别分区 ${validVideos.length - unknownVideos.length} 条、待补全 ${unknownVideos.length} 条（结果自动写入本地缓存，下次打开直接生效）。
+      </div>
+      <label class="bsm-field">
+        <span>补全模式</span>
+        <select class="bsm-select" data-scan-mode>
+          <option value="fast">极速主分区扫描（推荐：官方分区接口批量反查，极快且低风控）</option>
+          <option value="detail">精细子分区扫描（逐条查视频详情接口，速度较慢）</option>
+        </select>
+      </label>
+      <label class="bsm-field" data-limit-wrap hidden>
+        <span>本次最多新查询条数（留空或 0 表示不限，建议 40~60 防 412）</span>
+        <input class="bsm-input" type="number" min="0" value="50" data-scan-limit>
+      </label>
+    `;
+    const modeSelect = bodyNode.querySelector('[data-scan-mode]');
+    const limitWrap = bodyNode.querySelector('[data-limit-wrap]');
+    const limitInput = bodyNode.querySelector('[data-scan-limit]');
+    modeSelect.onchange = () => {
+      limitWrap.hidden = modeSelect.value !== 'detail';
+    };
+
+    const confirmed = await openModal({
+      title: '补全视频分区',
+      bodyNode,
+      buttons: [
+        { label: '取消', value: false },
+        { label: '开始补全', variant: 'primary', value: true },
+      ],
+    });
+    if (!confirmed) return;
+
+    const mode = modeSelect.value;
+    if (mode === 'fast') {
+      const mid = await getOwner();
+      const byFid = new Map();
+      for (const v of validVideos) {
+        const fid = String(v._sourceFid || selectedFolder?.id || '');
+        if (!fid) continue;
+        if (!byFid.has(fid)) byFid.set(fid, []);
+        byFid.get(fid).push(v);
+      }
+      let totalMatched = 0;
+      let totalCached = 0;
+      let totalRemaining = 0;
+      let anyRateLimited = false;
+      let folderIdx = 0;
+      const folderTotal = byFid.size;
+
+      for (const [fid, list] of byFid) {
+        folderIdx++;
+        const folderTitle = folders.find((f) => String(f.id) === fid)?.title || `收藏夹 ${fid}`;
+        const res = await enrichZonesByPartitions(list, {
+          mediaId: fid,
+          upMid: mid,
+          controller,
+          useMainZone: true,
+          onProgress: ({ current, total, partitionName }) => {
+            const prefix = folderTotal > 1 ? `[${folderIdx}/${folderTotal} ${folderTitle}] ` : '';
+            progress.update(`${prefix}扫描「${partitionName}」已匹配 ${current}/${total}`, current, total);
+          },
+        });
+        totalMatched += res.matched;
+        totalCached += res.cached;
+        totalRemaining += res.remaining;
+        if (res.rateLimited) {
+          anyRateLimited = true;
+          break;
+        }
+      }
+
+      setVideos(decorateFavVideos(videos, {
+        folderId: selectedFolder?.id || '',
+        folderTitle: selectedFolder?.title || '',
+        useMainZone: true,
+      }), true);
+
+      if (anyRateLimited) {
+        showToast(`触发 B 站限流已熔断（已补全 ${totalMatched} 条，命中缓存 ${totalCached} 条）`, 'warn', 5500);
+      } else if (totalRemaining > 0) {
+        showToast(`极速扫描完成：新补全 ${totalMatched} 条，缓存 ${totalCached} 条，仍有 ${totalRemaining} 条未命中（可改用精细扫描补齐）`, 'info', 5500);
+      } else {
+        showToast(`分区补全完成：新补全 ${totalMatched} 条，命中缓存 ${totalCached} 条`, 'success', 4200);
+      }
+      return;
+    }
+
+    const rawLimit = Number(limitInput.value);
+    const maxFetch = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.floor(rawLimit) : Infinity;
+    const res = await enrichVideoDetails(validVideos, {
+      concurrency: settingsStore.get('infoConcurrency') || 2,
+      useMainZone: false,
+      maxFetch,
+      controller,
+      onProgress: ({ current, total, failed, rateLimited, limitReached }) => {
+        const suffix = rateLimited
+          ? '（已触发 412 限流并熔断）'
+          : limitReached
+            ? '（已达本次上限）'
+            : (failed ? `，失败 ${failed}` : '');
+        progress.update(`精细读取分区 ${current}/${total}${suffix}`, current, total);
+      },
+    });
+    setVideos(decorateFavVideos(videos, {
+      folderId: selectedFolder?.id || '',
+      folderTitle: selectedFolder?.title || '',
+      useMainZone: false,
+    }), true);
+    if (res.rateLimited) {
+      showToast(`触发 B 站限流已熔断（新补全 ${res.fetched} 条，缓存 ${res.cached} 条，失败 ${res.failed} 条）`, 'warn', 5500);
+    } else if (res.limitReached) {
+      showToast(`已达本次上限：新补全 ${res.fetched} 条，缓存 ${res.cached} 条，剩余 ${res.skippedLimit} 条下次可续扫`, 'success', 5000);
+    } else {
+      showToast(`精细分区补全完成：新补全 ${res.fetched} 条，命中缓存 ${res.cached} 条`, 'success', 4200);
+    }
+  });
 
   el('scan').onclick = () => runFavoritesTask('扫描全部收藏夹', async (controller, progress) => {
     const owner = await getOwner();
@@ -10751,24 +13284,37 @@ function mountFavManagerView(view, { getOwner, setHeaderActions, setHeaderStatus
     await openModal({ title: '跨夹搜索与去重', bodyNode: panel, width: 'min(760px, 92vw)' });
     if (changed) await refreshFavorites(controller, progress);
   });
+
   if (setHeaderActions) {
-    const tags = headerControl('tags').parentElement;
-    const actionsRow = tags.parentElement;
-    const menu = (label, keys, extra = []) => createDropdownMenu({
-      label, items: [...keys.map((key) => ({ node: headerControl(key) })), ...extra],
+    const tagsLabel = headerControl('tags').parentElement;
+    const exportMenu = createDropdownMenu({
+      label: '导出',
+      items: ['current-json', 'csv', 'json'].map((key) => ({ node: headerControl(key) })).concat([{ divider: true }, { node: tagsLabel }]),
     }).el;
-    setHeaderActions(menu('导出', ['current-json', 'csv', 'json'], [{ node: tags }]),
-      menu('更多', ['create', 'edit', 'remove', 'scan']));
-    actionsRow.remove();
-    el('edit').disabled = true;
-    el('remove').disabled = true;
+    listHeaderNodes = [headerControl('scan-zones'), headerControl('scan'), exportMenu];
+    view.querySelector('[data-header-staging]')?.remove();
+    syncTopbarActionsForTab();
   }
+
   renderSelection([]);
   void runFavoritesTask('读取收藏夹', refreshFavorites);
+
   return {
-    focusSearch() { el('search').focus(); el('search').select(); return true; },
+    onOpen(options) {
+      if (options?.tab) activateSubTab(options.tab);
+    },
+    focusSearch() {
+      if (activeSubTab !== 'list') return false;
+      el('search').focus();
+      el('search').select();
+      return true;
+    },
     selectAll,
-    clearSelection() { if (!checked.size && !onlySelected) return false; el('clear-sel').click(); return true; },
+    clearSelection() {
+      if (activeSubTab !== 'list' || (!checked.size && !onlySelected)) return false;
+      el('clear-sel').click();
+      return true;
+    },
   };
 }
 
@@ -10916,745 +13462,6 @@ function mountFavFixView(view, { getOwner, setHeaderActions }) {
 }
 
 
-  // ==================== ui/views/classifier-view.js ====================
-function mountClassifierView(view, { getOwner }) {
-  view.innerHTML = `
-    <div class="bsm-tabs bsm-view-toolbar bsm-classifier-tabs" aria-label="分类方式">
-      <button type="button" class="bsm-tab active" data-tab="ai" aria-pressed="true">收藏 AI 分组</button>
-      <button type="button" class="bsm-tab" data-tab="follow-ai" aria-pressed="false">关注 AI 分组</button>
-      <button type="button" class="bsm-tab" data-tab="zones" aria-pressed="false">按分区分类</button>
-    </div>
-    <div class="bsm-view-body">
-    <section data-panel="ai">
-      <div class="bsm-section">
-        <h3>导出收藏供 AI 分组</h3>
-        <label>来源收藏夹 <select class="bsm-select" data-source aria-label="AI 分组来源收藏夹"></select></label>
-        <div class="bsm-row bsm-wrap">
-          <label><input type="checkbox" data-tags> 包含视频标签</label>
-          <button type="button" class="bsm-btn" data-export>导出 CSV</button>
-          <button type="button" class="bsm-btn" data-export-json>导出 JSON</button>
-          <button type="button" class="bsm-btn" data-export-all>导出全部 CSV</button>
-          <button type="button" class="bsm-btn" data-export-all-json>导出全部 JSON</button>
-          <button type="button" class="bsm-btn" data-copy-prompt>复制 AI 提示词</button>
-          <button type="button" class="bsm-btn" data-refresh>刷新收藏夹</button>
-        </div>
-      </div>
-      <div class="bsm-section" data-import-card>
-        <h3>导入分组 JSON（兼容 v1/v2 分组方案与导出 JSON，自动按收藏时间从旧到新写入）</h3>
-        <label class="bsm-field">选择 JSON 文件 <input type="file" accept=".json,application/json" data-file></label>
-        <label class="bsm-field">或粘贴、拖入 JSON <textarea rows="6" class="bsm-textarea" data-plan spellcheck="false"></textarea></label>
-        <div class="bsm-row bsm-wrap">
-          <label>新建收藏夹 <select class="bsm-select" data-privacy><option value="1">私密</option><option value="0">公开</option></select></label>
-          <label><input type="checkbox" data-strict-order> 严格逐条保序（~1.1s/条）</label>
-          <button type="button" class="bsm-btn bsm-btn-blue" data-preview>预览分组</button>
-          <button type="button" class="bsm-btn bsm-btn-primary" data-apply disabled>确认导入</button>
-        </div>
-        <div class="bsm-import-report" data-summary role="status"></div>
-      </div>
-      <section class="bsm-section" data-result hidden>
-        <h3>导入结果</h3>
-        <div data-result-text role="status" aria-live="polite"></div>
-        <details data-errors hidden><summary>查看错误详情</summary><ul></ul></details>
-        <div class="bsm-row bsm-wrap">
-          <button type="button" class="bsm-btn" data-download>下载未导入 JSON</button>
-          <button type="button" class="bsm-btn bsm-btn-primary" data-retry>重试未导入视频</button>
-        </div>
-      </section>
-    </section>
-    <section data-panel="follow-ai" hidden>
-      <div class="bsm-section">
-        <h3>导出关注供 AI 分组</h3>
-        <div class="bsm-row bsm-wrap">
-          <label>导出范围 <select class="bsm-select" data-follow-scope aria-label="关注 AI 导出范围"><option value="all">正在读取关注列表...</option></select></label>
-          <span data-follow-status role="status"></span>
-        </div>
-        <div class="bsm-row bsm-wrap">
-          <label><input type="checkbox" data-follow-extended> 附带 UP 主投稿分区、最近投稿与动态活跃时间（带 7 天缓存）</label>
-          <label>本次补全上限 <input class="bsm-input bsm-count-input" type="number" min="0" placeholder="不限" title="留空或 0 表示不限，建议首次填 30~50 分批补全防风控" data-follow-extend-limit disabled></label>
-          <button type="button" class="bsm-btn" data-follow-export-csv>导出 CSV</button>
-          <button type="button" class="bsm-btn" data-follow-export-json>导出 JSON</button>
-          <button type="button" class="bsm-btn" data-follow-copy-prompt>复制 AI 提示词</button>
-          <button type="button" class="bsm-btn" data-follow-refresh>刷新关注数据</button>
-        </div>
-        <div class="bsm-row bsm-wrap" data-follow-export-output hidden>
-          <span data-follow-export-info role="status"></span>
-          <a class="bsm-btn bsm-btn-sm bsm-btn-blue" data-follow-manual-download rel="noopener">手动下载文件</a>
-          <button type="button" class="bsm-btn bsm-btn-sm" data-follow-copy-content>复制全部内容</button>
-        </div>
-      </div>
-      <div class="bsm-section">
-        <h3>导入关注分组 JSON（支持多分组不覆盖，自动新建缺失分组）</h3>
-        <label class="bsm-field">选择 JSON 文件 <input type="file" accept=".json,application/json" data-follow-file></label>
-        <label class="bsm-field">或粘贴、拖入 JSON <textarea rows="6" class="bsm-textarea" data-follow-plan spellcheck="false"></textarea></label>
-        <div class="bsm-row bsm-wrap">
-          <label>写入方式 <select class="bsm-select" data-follow-mode>
-            <option value="move">覆盖原分组（移动）</option>
-            <option value="copy">保留原分组（追加/复制）</option>
-          </select></label>
-          <button type="button" class="bsm-btn bsm-btn-blue" data-follow-preview>预览分组</button>
-          <button type="button" class="bsm-btn bsm-btn-primary" data-follow-apply disabled>确认导入</button>
-        </div>
-        <div class="bsm-import-report" data-follow-summary role="status"></div>
-      </div>
-      <section class="bsm-section" data-follow-result hidden>
-        <h3>关注分组导入结果</h3>
-        <div data-follow-result-text role="status" aria-live="polite"></div>
-        <details data-follow-errors hidden><summary>查看错误详情</summary><ul></ul></details>
-        <div class="bsm-row bsm-wrap">
-          <button type="button" class="bsm-btn" data-follow-download>下载未导入 JSON</button>
-          <button type="button" class="bsm-btn bsm-btn-primary" data-follow-retry>重试未导入分组</button>
-        </div>
-      </section>
-    </section>
-    <section class="bsm-section" data-panel="zones" hidden>
-      <label>来源收藏夹 <select class="bsm-select" data-zone-source aria-label="分区分类来源收藏夹"></select></label>
-      <div class="bsm-row bsm-wrap">
-        <label>分类粒度 <select class="bsm-select" data-granularity><option value="main">主分区</option><option value="sub">子分区</option></select></label>
-        <label>操作 <select class="bsm-select" data-mode><option value="copy">复制</option><option value="move">移动</option></select></label>
-        <label>新建收藏夹 <select class="bsm-select" data-zone-privacy><option value="0">公开</option><option value="1">私密</option></select></label>
-        <label>开始序号 <input class="bsm-input bsm-count-input" type="number" min="1" value="1" data-start></label>
-        <label>处理上限 <input class="bsm-input bsm-count-input" type="number" min="1" data-count></label>
-        <label><input type="checkbox" data-skip-details> 跳过分区详情读取</label>
-      </div>
-      <label class="bsm-field">自定义分组（每行：分组名 = 分区1, 分区2）
-        <textarea rows="3" class="bsm-textarea" data-custom></textarea>
-      </label>
-      <div class="bsm-row bsm-wrap">
-        <label><input type="checkbox" data-reuse checked> 复用已有同名自定义收藏夹</label>
-        <label><input type="checkbox" data-auto checked> 自动分类其余视频</label>
-        <label>备份收藏夹 <select class="bsm-select" data-backup-privacy><option value="1">私密</option><option value="0">公开</option></select></label>
-      </div>
-      <div class="bsm-row bsm-wrap">
-        <button type="button" class="bsm-btn bsm-btn-primary" data-classify>执行分类</button>
-        <button type="button" class="bsm-btn" data-backup>备份当前收藏夹</button>
-        <button type="button" class="bsm-btn" data-refresh>刷新收藏夹</button>
-      </div>
-      <div data-zone-report role="status"></div>
-    </section>
-    </div>
-  `;
-  const el = (key) => view.querySelector('[data-' + key + ']');
-  const input = el('plan');
-  const privacy = el('privacy');
-  const source = el('source');
-  const zoneSource = el('zone-source');
-  let owner = '';
-  let preview = null;
-  let lastResult = null;
-  const queueKey = () => 'bsm:ai-import:pending:' + owner;
-  const followQueueKey = () => 'bsm:follow-ai-import:pending:' + owner;
-  let followModel = null;
-  let followPreview = null;
-  let followLastResult = null;
-  let initialFoldersTask = null;
-
-  privacy.value = String(settingsStore.get('defaultAiImportPrivacy'));
-  el('zone-privacy').value = String(settingsStore.get('defaultClassifyPrivacy'));
-  el('backup-privacy').value = String(settingsStore.get('defaultBackupPrivacy'));
-  el('granularity').value = settingsStore.get('useMainZone') ? 'main' : 'sub';
-  el('skip-details').checked = settingsStore.get('skipDetailFetch');
-  el('count').value = settingsStore.get('maxProcessCount');
-
-  function renderResult() {
-    el('result').hidden = !lastResult;
-    if (!lastResult) return;
-    const { copied, restored, existing, failed, cancelled, interrupted, errors } = lastResult;
-    el('result-text').textContent = interrupted
-      ? `上次导入未完成核对，有 ${failed} 条待核对或重试。`
-      : (cancelled ? '已中止。' : '') + `已复制 ${copied} 条，已恢复 ${restored} 条，原已收藏 ${existing} 条，待重试 ${failed} 条。`;
-    el('download').hidden = !failed;
-    el('retry').hidden = !failed;
-    const details = el('errors');
-    details.hidden = !errors.length;
-    details.querySelector('ul').replaceChildren(...errors.map(({ group, message }) => {
-      const li = document.createElement('li');
-      li.textContent = group ? group + '：' + message : message;
-      return li;
-    }));
-  }
-
-  function clearPreview() {
-    preview = null;
-    el('apply').disabled = true;
-    el('summary').textContent = '';
-  }
-
-  async function refreshFolders() {
-    const mid = await getOwner();
-    lastResult = gmStore.get('bsm:ai-import:pending:' + mid, mid === owner ? lastResult : null);
-    owner = mid;
-    renderResult();
-    const folders = await getUserFavLists(owner);
-    const options = folders.map((folder) => [folder.title + '（' + (folder.media_count ?? 0) + '）', folder.id]);
-    for (const select of [source, zoneSource]) {
-      setWorkbenchOptions(select, options, '选择收藏夹');
-      if (!select.value && options.length) {
-        select.value = folders.find((folder) => String(folder.id) === getCurrentFavFidFromURL())?.id ?? folders[0].id;
-      }
-    }
-  }
-
-  function runClassifierTask(label, task) {
-    const controller = createPauseController();
-    const progress = createProgressPanel(label, controller);
-    return runWorkbenchTask(view, () => task(controller, progress), { progress });
-  }
-
-  function loadPreview(sources, controller, progress, recoverMissing = false) {
-    return loadGroupingPlan(sources, {
-      mid: owner,
-      controller,
-      recoverMissing,
-      onProgress: ({ current, total }) => progress.update(`读取来源收藏夹 ${current}/${total}`, current, total),
-    });
-  }
-
-  async function lockImport(task) {
-    if (!navigator.locks) return task();
-    return navigator.locks.request(queueKey(), { ifAvailable: true }, async (lock) => {
-      if (!lock) throw new Error('另一标签页正在导入，请等待导入结束');
-      return task();
-    });
-  }
-
-  async function applyImport(sources, selectedPrivacy, controller, progress, prepared, isRetry = false) {
-    if (controller.cancelled) return;
-    const fallback = prepared ?? prepareGroupingPlan(sources, new Map());
-    const total = fallback.groups.reduce((sum, group) => sum + group.items.length, 0);
-    const interrupted = {
-      copied: 0, restored: 0, existing: 0, failed: total, interrupted: true, errors: [],
-      retryPlan: buildGroupingRetryPlan(fallback.groups, selectedPrivacy),
-    };
-    gmStore.set(queueKey(), interrupted);
-    try {
-      const current = prepared ?? await loadPreview(sources, controller, progress, isRetry);
-      lastResult = await applyGroupingPlan(current, {
-        mid: owner,
-        privacy: selectedPrivacy,
-        strictOrder: el('strict-order').checked,
-        controller,
-        onProgress: ({ current: done, total: groups, groupName }) => {
-          progress.update(`导入并核对 ${groupName}（${done}/${groups}）`, done, groups);
-        },
-      });
-      if (lastResult.failed) gmStore.set(queueKey(), lastResult);
-      else gmStore.del(queueKey());
-    } catch (err) {
-      lastResult = { ...interrupted, errors: [{ group: '', message: err.message }] };
-      gmStore.set(queueKey(), lastResult);
-    }
-    clearPreview();
-    renderResult();
-  }
-
-  function activateTab(tabName) {
-    const targetTab = view.querySelector(`[data-tab="${tabName}"]`);
-    if (!targetTab) return;
-    for (const candidate of view.querySelectorAll('[data-tab]')) {
-      const active = candidate === targetTab;
-      candidate.classList.toggle('active', active);
-      candidate.setAttribute('aria-pressed', String(active));
-    }
-    for (const panel of view.querySelectorAll('[data-panel]')) {
-      panel.hidden = panel.dataset.panel !== tabName;
-    }
-    if (tabName === 'follow-ai' && !followModel) {
-      const startFollowInit = () => {
-        if (!followModel) {
-          void runClassifierTask('读取关注列表', (controller, progress) => ensureFollowModel(controller, progress, false));
-        }
-      };
-      if (view.dataset.busy && initialFoldersTask) {
-        void initialFoldersTask.finally(startFollowInit);
-      } else {
-        startFollowInit();
-      }
-    }
-  }
-
-  for (const tab of view.querySelectorAll('[data-tab]')) tab.onclick = () => activateTab(tab.dataset.tab);
-  for (const button of view.querySelectorAll('[data-refresh]')) {
-    button.onclick = () => runWorkbenchTask(view, refreshFolders);
-  }
-  source.onchange = clearPreview;
-  input.oninput = clearPreview;
-  el('file').onchange = () => runWorkbenchTask(view, async () => {
-    const file = el('file').files[0];
-    if (file) {
-      input.value = await file.text();
-      clearPreview();
-    }
-    el('file').value = '';
-  }).then(() => { el('apply').disabled = !preview; });
-
-  el('preview').onclick = () => runClassifierTask('预览分组', async (controller, progress) => {
-    owner = await getOwner();
-    clearPreview();
-    const plan = JSON.parse(input.value.replace(/^\uFEFF/, '').trim());
-    const sources = validateGroupingPlan(plan, source.value);
-    if (plan.privacy === 0 || plan.privacy === 1) privacy.value = String(plan.privacy);
-    const prepared = await loadPreview(sources, controller, progress, plan.retry === true);
-    if (controller.cancelled) return;
-    const lines = prepared.groups.filter((group) => group.items.length).map((group) => {
-      const missing = group.items.length - group.videos.length - group.restorableBvids.length;
-      return `${group.name}：${group.videos.length} 条可复制，${group.restorableBvids.length} 条待恢复，${missing} 条在来源中未找到。`;
-    });
-    if (prepared.invalidBvidCount) lines.push(`跳过 ${prepared.invalidBvidCount} 个格式无效的 BV 号。`);
-    const totalPending = prepared.groups.reduce((sum, g) => sum + g.videos.length + g.restorableBvids.length, 0);
-    if (totalPending > 0) {
-      const strictHint = el('strict-order').checked
-        ? `（严格逐条保序，预计耗时约 ${Math.ceil((totalPending * 1.2) / 60)} 分钟）`
-        : '（连续同源分批保序）';
-      lines.push(`将按收藏时间从旧到新顺序写入，越新的在越后边${strictHint}。`);
-    }
-    lines.push(...prepared.errors.map(({ message }) => message));
-    el('summary').textContent = lines.join('\n') || '方案中没有待导入的视频。';
-    if (prepared.groups.some((group) => group.items.length)) {
-      preview = { sources, prepared };
-      el('apply').disabled = false;
-    }
-  }).then(() => { el('apply').disabled = !preview; });
-  el('apply').onclick = () => runClassifierTask('导入分组', async (controller, progress) => {
-    if (!preview) return;
-    const selectedPrivacy = Number(privacy.value);
-    await lockImport(async () => {
-      const warning = gmStore.get(queueKey())?.failed ? '\n本次导入将替换之前保存的待重试记录。' : '';
-      if (!await confirmDialog('确认导入分组', '将按预览结果写入目标收藏夹。' + warning, { confirmText: '开始导入' })) return;
-      await applyImport(preview.sources, selectedPrivacy, controller, progress, preview.prepared);
-    });
-  });
-  el('retry').onclick = () => runClassifierTask('重试未导入视频', (controller, progress) => lockImport(async () => {
-    lastResult = gmStore.get(queueKey(), null);
-    if (!lastResult?.failed) {
-      renderResult();
-      return;
-    }
-    const plan = lastResult.retryPlan;
-    await applyImport(validateGroupingPlan(plan), plan.privacy, controller, progress, null, true);
-  }));
-  el('download').onclick = () => {
-    if (!lastResult?.failed) return;
-    downloadTextFile('bilibili_未导入视频.json', JSON.stringify(lastResult.retryPlan, null, 2), 'application/json;charset=utf-8');
-  };
-
-  el('export').onclick = () => runClassifierTask('导出当前收藏夹 CSV', async (controller, progress) => {
-    const fid = source.value;
-    if (!fid) throw new Error('请先选择来源收藏夹');
-    const { videos } = await getFavVideos(fid, { controller, onProgress: ({ current, total }) => {
-      progress.update(`读取收藏 ${current}/${total}`, current, total);
-    } });
-    if (el('tags').checked) await readTagsForExport(videos, { controller, onProgress: ({ current, total }) => {
-      progress.update(`读取标签 ${current}/${total}`, current, total);
-    } });
-    await controller.waitIfPaused();
-    downloadTextFile(`bilibili_${fid}.csv`, '\uFEFF' + buildCSVText(sortVideosByFavTimeAsc(videos), fid), 'text/csv;charset=utf-8');
-  });
-  el('export-json').onclick = () => runClassifierTask('导出当前收藏夹 JSON', async (controller, progress) => {
-    const fid = source.value;
-    if (!fid) throw new Error('请先选择来源收藏夹');
-    const { info, videos } = await getFavVideos(fid, { controller, onProgress: ({ current, total }) => {
-      progress.update(`读取收藏 ${current}/${total}`, current, total);
-    } });
-    if (el('tags').checked) await readTagsForExport(videos, { controller, onProgress: ({ current, total }) => {
-      progress.update(`读取标签 ${current}/${total}`, current, total);
-    } });
-    await controller.waitIfPaused();
-    const file = exportSingleFolderJSON(info || { id: fid, title: '收藏夹' }, videos);
-    downloadTextFile(file.filename, file.content, file.mime);
-  });
-  el('export-all').onclick = () => runClassifierTask('导出全部收藏夹 CSV', async (controller, progress) => {
-    const file = await exportAllFolders({
-      mid: await getOwner(), format: 'csv', controller, includeTags: el('tags').checked,
-      onProgress: ({ folderTitle, videoCurrent, videoTotal }) => {
-        progress.update(`读取 ${folderTitle || '视频标签'} ${videoCurrent}/${videoTotal}`, videoCurrent, videoTotal);
-      },
-    });
-    await controller.waitIfPaused();
-    downloadTextFile(file.filename, file.content, file.mime);
-  });
-  el('export-all-json').onclick = () => runClassifierTask('导出全部收藏夹 JSON', async (controller, progress) => {
-    const file = await exportAllFolders({
-      mid: await getOwner(), format: 'json', controller, includeTags: el('tags').checked,
-      onProgress: ({ folderTitle, videoCurrent, videoTotal }) => {
-        progress.update(`读取 ${folderTitle || '视频标签'} ${videoCurrent}/${videoTotal}`, videoCurrent, videoTotal);
-      },
-    });
-    await controller.waitIfPaused();
-    downloadTextFile(file.filename, file.content, file.mime);
-  });
-  el('copy-prompt').onclick = async () => {
-    if (await copyToClipboard(buildAiGroupingPrompt())) {
-      showToast('已复制 AI 分类提示词', 'success');
-    } else {
-      showToast('复制失败，请检查剪贴板权限', 'error');
-    }
-  };
-
-  async function readZoneVideos(controller, progress, limit = Infinity) {
-    if (!zoneSource.value) throw new Error('请先选择来源收藏夹');
-    return getFavVideos(zoneSource.value, { maxCount: limit, controller, onProgress: ({ current, total }) => {
-      progress.update(`读取收藏 ${current}/${total}`, current, total);
-    } });
-  }
-
-  el('classify').onclick = () => runClassifierTask('按分区分类', async (controller, progress) => {
-    const start = el('start').valueAsNumber;
-    const count = el('count').valueAsNumber;
-    if (![start, count].every((value) => Number.isSafeInteger(value) && value > 0)) throw new Error('请填写有效的开始序号和处理上限');
-    const mode = el('mode').value;
-    const useMainZone = el('granularity').value === 'main';
-    const customGroups = el('custom').value.split(/\r?\n/).filter((line) => line.trim()).map((line) => {
-      const [name, names] = line.split(/[=＝]/);
-      const zones = names?.split(/[,，、]/).map((zone) => zone.trim()).filter(Boolean);
-      if (!name.trim() || !zones?.length) throw new Error('自定义分组格式有误：' + line);
-      return { name: name.trim(), zones, useExisting: el('reuse').checked };
-    });
-    const read = await readZoneVideos(controller, progress, start - 1 + count);
-    const videos = read.videos.slice(start - 1);
-    if (!videos.length) throw new Error('指定范围内没有视频');
-    let enrichInfo = { failed: 0, rateLimited: false };
-    if (!el('skip-details').checked) {
-      enrichInfo = await enrichVideoDetails(videos, {
-        concurrency: settingsStore.get('infoConcurrency') || 2,
-        controller,
-        useMainZone,
-        onProgress: ({ current, total, failed, rateLimited }) => {
-          const suffix = rateLimited ? '（已触发 412 限流并熔断）' : (failed ? `，失败 ${failed}` : '');
-          progress.update(`读取分区详情 ${current}/${total}${suffix}`, current, total);
-        },
-      });
-    }
-    const readyCount = videos.filter((v) => !v._detailFailed && v.title !== '已失效视频' && Number(v.attr) !== 9).length;
-    if (readyCount === 0) {
-      throw new Error(
-        enrichInfo.rateLimited
-          ? '触发 B 站风控（HTTP 412），未能读取到视频分区，请等待 1~5 分钟后再试'
-          : '未能获取到有效视频分区，已中止分类（避免误归入「未知分区」）',
-      );
-    }
-    const warnLine = enrichInfo.failed
-      ? `\n⚠️ 有 ${enrichInfo.failed} 条视频未能获取分区${enrichInfo.rateLimited ? '（已触发 412 限流并自动熔断）' : ''}，将自动跳过，不会误归入「未知分区」。`
-      : '';
-    if (!await confirmDialog('执行分区分类', `将${mode === 'move' ? '移动' : '复制'} ${readyCount} 条已获取分区的视频。${warnLine}`)) return;
-    const result = await runZoneClassification({
-      videos, sourceFid: zoneSource.value, mode, customGroups, useMainZone,
-      autoClassifyRest: el('auto').checked, skipFailedDetails: true, privacy: Number(el('zone-privacy').value), controller,
-      onProgress: ({ current, total, folderName }) => progress.update(folderName, current, total),
-    });
-    el('zone-report').textContent = `成功 ${result.succeeded} 条，跳过 ${result.skipped} 条，失败 ${result.failed} 条。`;
-  });
-
-  el('backup').onclick = () => runClassifierTask('备份当前收藏夹', async (controller, progress) => {
-    const { videos, info } = await readZoneVideos(controller, progress);
-    if (!await confirmDialog('备份当前收藏夹', `将创建新收藏夹并尝试复制 ${videos.length} 条视频。`)) return;
-    const result = await backupFavFolder({
-      sourceFid: zoneSource.value, sourceTitle: info?.title || '收藏夹',
-      videos, controller, privacy: Number(el('backup-privacy').value),
-    });
-    el('zone-report').textContent = `已创建「${result.folderName}」，备份 ${result.succeeded.length} 条，失败 ${result.failed.length} 条。`;
-  });
-
-  // ==================== Follow AI Export & Grouping ====================
-  const followScope = el('follow-scope');
-  const followPlanInput = el('follow-plan');
-  const followModeSelect = el('follow-mode');
-  const followExtendedCheck = el('follow-extended');
-  const followExtendLimit = el('follow-extend-limit');
-  const followExportOutput = el('follow-export-output');
-  const followExportInfo = el('follow-export-info');
-  const followManualDownload = el('follow-manual-download');
-  const followCopyContent = el('follow-copy-content');
-  let lastFollowExportBlobUrl = '';
-  let lastFollowExportContent = '';
-
-  followManualDownload.addEventListener('click', (e) => e.stopPropagation());
-  followCopyContent.onclick = async () => {
-    if (!lastFollowExportContent) return;
-    if (await copyToClipboard(lastFollowExportContent)) {
-      showToast('已复制导出内容到剪贴板，可直接粘贴给 AI', 'success');
-    } else {
-      showToast('复制失败，请点击「手动下载文件」', 'error');
-    }
-  };
-
-  function setLastFollowExportFile(filename, content, mime, count) {
-    if (lastFollowExportBlobUrl) URL.revokeObjectURL(lastFollowExportBlobUrl);
-    const blob = new Blob([content], { type: mime });
-    lastFollowExportBlobUrl = URL.createObjectURL(blob);
-    lastFollowExportContent = content;
-    followManualDownload.href = lastFollowExportBlobUrl;
-    followManualDownload.download = filename;
-    const kb = (blob.size / 1024).toFixed(1);
-    followExportInfo.textContent = `已生成：${filename}（${kb} KB，共 ${count} 人，若未自动下载请点右侧按钮）`;
-    followExportOutput.hidden = false;
-  }
-
-  followExtendedCheck.onchange = () => {
-    followExtendLimit.disabled = !followExtendedCheck.checked;
-  };
-
-  function clearFollowPreview() {
-    followPreview = null;
-    el('follow-apply').disabled = true;
-    el('follow-summary').textContent = '';
-  }
-
-  function populateFollowScopeOptions(data) {
-    const all = data.followings || [];
-    const currentScope = followScope.value || 'all';
-    const ungroupedCount = filterFollowingsByScope(all, 'ungrouped').length;
-    const specialCount = filterFollowingsByScope(all, 'special').length;
-    const whisperCount = filterFollowingsByScope(all, 'whisper').length;
-    const customGroups = (data.groups || []).filter((g) => Number(g.tagid) > 0);
-    const entries = [
-      [`全部关注（${all.length}）`, 'all'],
-      [`仅未分组（${ungroupedCount}）`, 'ungrouped'],
-      [`特别关注（${specialCount}）`, 'special'],
-      [`悄悄关注（${whisperCount}）`, 'whisper'],
-      ...customGroups.map((g) => {
-        const cnt = filterFollowingsByScope(all, String(g.tagid)).length;
-        return [`${g.name}（${cnt}）`, String(g.tagid)];
-      }),
-    ];
-    followScope.replaceChildren(...entries.map(([label, value]) => new Option(label, value)));
-    followScope.value = entries.some(([, value]) => value === currentScope) ? currentScope : 'all';
-    el('follow-status').textContent = `已加载 ${all.length} 位关注，${customGroups.length} 个自定义分组${data.fromCache ? '（缓存）' : ''}`;
-  }
-
-  function renderFollowResult() {
-    el('follow-result').hidden = !followLastResult;
-    if (!followLastResult) return;
-    const { updated, skippedUnfollowed, failed, createdGroups = [], cancelled, errors = [] } = followLastResult;
-    const createdText = createdGroups.length ? `，新建分组 ${createdGroups.length} 个（${createdGroups.join('、')}）` : '';
-    el('follow-result-text').textContent =
-      (cancelled ? '已中止。' : '') +
-      `已更新 ${updated} 位 UP 主分组${createdText}，跳过未关注 ${skippedUnfollowed} 人，待重试 ${failed} 人。`;
-    el('follow-download').hidden = !failed;
-    el('follow-retry').hidden = !failed;
-    const details = el('follow-errors');
-    details.hidden = !errors.length;
-    details.querySelector('ul').replaceChildren(...errors.map(({ group, message }) => {
-      const li = document.createElement('li');
-      li.textContent = group ? group + '：' + message : message;
-      return li;
-    }));
-  }
-
-  async function ensureFollowModel(controller, progress, force = false) {
-    const mid = await getOwner();
-    owner = mid;
-    followLastResult = gmStore.get(followQueueKey(), followLastResult);
-    renderFollowResult();
-    if (!force && followModel && followModel.uid === mid) {
-      populateFollowScopeOptions(followModel);
-      return followModel;
-    }
-    followModel = await loadFollowings({
-      uid: mid,
-      force,
-      controller,
-      onProgress: ({ current, total }) => progress?.update(`读取关注 ${current}/${total}`, current, total),
-    });
-    populateFollowScopeOptions(followModel);
-    return followModel;
-  }
-
-  async function runFollowExport(format, controller, progress) {
-    const data = await ensureFollowModel(controller, progress, false);
-    const scope = followScope.value || 'all';
-    const targetUsers = filterFollowingsByScope(data.followings, scope);
-    if (!targetUsers.length) throw new Error('当前导出范围内没有关注 UP 主');
-
-    let extendedMap = new Map();
-    let enrichInfo = null;
-    if (followExtendedCheck.checked) {
-      const rawLimit = Number(followExtendLimit.value);
-      const maxFetch = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.floor(rawLimit) : Infinity;
-      enrichInfo = await enrichFollowingsForExport(targetUsers, {
-        concurrency: 1,
-        delayRange: [800, 1500],
-        maxFetch,
-        maxConsecutiveFailures: 3,
-        includeDynamic: true,
-        requireActivity: true,
-        controller,
-        onProgress: ({ current, total, cached, fetched, failed, stopReason }) => {
-          const suffix = stopReason === 'rate_limit'
-            ? '（已触发限流并熔断）'
-            : stopReason === 'consecutive_failures'
-              ? '（连续失败已熔断）'
-              : stopReason === 'limit_reached'
-                ? '（已达本次补全上限）'
-                : (failed ? `，失败 ${failed}` : '');
-          progress.update(`读取 UP 主投稿信息 ${current}/${total}（缓存 ${cached}，新抓取 ${fetched}）${suffix}`, current, total);
-        },
-      });
-      extendedMap = enrichInfo.extendedMap;
-    }
-
-    await controller.waitIfPaused();
-    const scopeSuffix = scope === 'all' ? 'all' : scope;
-    let filename = '';
-    let content = '';
-    let mime = '';
-    if (format === 'csv') {
-      filename = `bilibili_followings_${scopeSuffix}.csv`;
-      content = '\uFEFF' + buildFollowingsAiCSV(targetUsers, data.tagMap, extendedMap);
-      mime = 'text/csv;charset=utf-8';
-    } else {
-      filename = `bilibili_followings_${scopeSuffix}.json`;
-      const jsonObj = buildFollowingsAiJSON(targetUsers, data.tagMap, extendedMap, { uid: data.uid, scope });
-      content = JSON.stringify(jsonObj, null, 2);
-      mime = 'application/json;charset=utf-8';
-    }
-    setLastFollowExportFile(filename, content, mime, targetUsers.length);
-    downloadTextFile(filename, content, mime);
-
-    if (enrichInfo?.stopReason === 'rate_limit') {
-      showToast(`触发 B 站限流已自动熔断并生成 ${filename}（新补全 ${enrichInfo.fetched} 人，缓存 ${enrichInfo.cached} 人，剩余 ${enrichInfo.remainingUncached} 人稍后可继续导出补全）`, 'warn', 6000);
-    } else if (enrichInfo?.stopReason === 'consecutive_failures') {
-      showToast(`连续请求失败已自动熔断并生成 ${filename}（新补全 ${enrichInfo.fetched} 人，缓存 ${enrichInfo.cached} 人，剩余 ${enrichInfo.remainingUncached} 人稍后可重试）`, 'warn', 6000);
-    } else if (enrichInfo?.stopReason === 'limit_reached') {
-      showToast(`已生成 ${filename}（共 ${targetUsers.length} 人，本次补全 ${enrichInfo.fetched} 人，缓存 ${enrichInfo.cached} 人，剩余 ${enrichInfo.remainingUncached} 人下次导出自动续传）`, 'success', 5500);
-    } else {
-      showToast(`已导出 ${targetUsers.length} 位关注 UP 主 → ${filename}`, 'success', 4500);
-    }
-  }
-
-  el('follow-refresh').onclick = () => runClassifierTask('刷新关注数据', async (controller, progress) => {
-    clearFollowPreview();
-    await ensureFollowModel(controller, progress, true);
-    showToast('已刷新关注列表与分组', 'success');
-  });
-  el('follow-export-csv').onclick = () => runClassifierTask('导出关注 CSV', (controller, progress) => runFollowExport('csv', controller, progress));
-  el('follow-export-json').onclick = () => runClassifierTask('导出关注 JSON', (controller, progress) => runFollowExport('json', controller, progress));
-  el('follow-copy-prompt').onclick = async () => {
-    const existingNames = (followModel?.groups || []).filter((g) => Number(g.tagid) > 0).map((g) => g.name);
-    if (await copyToClipboard(buildFollowAiGroupingPrompt(existingNames))) {
-      showToast('已复制关注 AI 分组提示词', 'success');
-    } else {
-      showToast('复制失败，请检查剪贴板权限', 'error');
-    }
-  };
-
-  followPlanInput.oninput = clearFollowPreview;
-  followModeSelect.onchange = clearFollowPreview;
-  el('follow-file').onchange = () => runWorkbenchTask(view, async () => {
-    const file = el('follow-file').files[0];
-    if (file) {
-      followPlanInput.value = await file.text();
-      clearFollowPreview();
-    }
-    el('follow-file').value = '';
-  }).then(() => { el('follow-apply').disabled = !followPreview; });
-
-  el('follow-preview').onclick = () => runClassifierTask('预览关注分组', async (controller, progress) => {
-    clearFollowPreview();
-    const data = await ensureFollowModel(controller, progress, false);
-    const plan = JSON.parse(followPlanInput.value.replace(/^\uFEFF/, '').trim());
-    if (plan.mode === 'move' || plan.mode === 'copy') followModeSelect.value = plan.mode;
-    const { groups, invalidUidCount } = validateFollowGroupingPlan(plan);
-    const prepared = prepareFollowGroupingPlan(groups, data.followings, data.groups);
-
-    const lines = prepared.groups.map((g) => {
-      const tag = g.exists ? '复用分组' : '新建分组';
-      const skip = g.unfollowedUids.length ? `，未关注跳过 ${g.unfollowedUids.length} 人` : '';
-      return `${g.name}（${tag}）：匹配 ${g.matchedUids.length} 人${skip}`;
-    });
-    if (prepared.multiGroupUserCount > 0) {
-      lines.push(`其中 ${prepared.multiGroupUserCount} 位 UP 主归属多个分组，将合并一次性写入避免覆盖。`);
-    }
-    if (prepared.unfollowedUids.length > 0) {
-      lines.push(`共 ${prepared.unfollowedUids.length} 个 UID 当前未关注，将自动跳过。`);
-    }
-    if (invalidUidCount > 0) {
-      lines.push(`跳过 ${invalidUidCount} 个格式无效的 UID。`);
-    }
-    if (prepared.newGroupNames.length > 0) {
-      lines.push(`将新建 ${prepared.newGroupNames.length} 个分组（导入后自定义分组共 ${prepared.totalCustomGroupsAfter} 个）。`);
-    }
-    el('follow-summary').textContent = lines.join('\n') || '方案中没有可写入的关注分组。';
-    if (prepared.matchedUserCount > 0) {
-      followPreview = { prepared, mode: followModeSelect.value };
-      el('follow-apply').disabled = false;
-    }
-  }).then(() => { el('follow-apply').disabled = !followPreview; });
-
-  async function executeFollowImport(prepared, mode, controller, progress) {
-    const result = await applyFollowGroupingPlan(prepared, {
-      mode,
-      controller,
-      onProgress: ({ current, total }) => progress.update(`写入关注分组 ${current}/${total}`, current, total),
-    });
-    followLastResult = result;
-    if (result.failed) gmStore.set(followQueueKey(), result);
-    else gmStore.del(followQueueKey());
-    renderFollowResult();
-    await ensureFollowModel(controller, progress, true);
-  }
-
-  el('follow-apply').onclick = () => runClassifierTask('导入关注分组', async (controller, progress) => {
-    if (!followPreview) return;
-    const modeLabel = followPreview.mode === 'copy' ? '保留原分组并追加到新分组' : '覆盖原分组（移动）';
-    const ok = await confirmDialog(
-      '确认导入关注分组',
-      `将按「${modeLabel}」更新 ${followPreview.prepared.matchedUserCount} 位 UP 主的分组${followPreview.prepared.newGroupNames.length ? `，并新建 ${followPreview.prepared.newGroupNames.length} 个分组` : ''}。`,
-      { confirmText: '开始导入' },
-    );
-    if (!ok) return;
-    await executeFollowImport(followPreview.prepared, followPreview.mode, controller, progress);
-    clearFollowPreview();
-  });
-
-  el('follow-retry').onclick = () => runClassifierTask('重试未导入关注分组', async (controller, progress) => {
-    followLastResult = gmStore.get(followQueueKey(), followLastResult);
-    if (!followLastResult?.failed || !followLastResult?.retryPlan?.groups?.length) {
-      renderFollowResult();
-      return;
-    }
-    const data = await ensureFollowModel(controller, progress, true);
-    const { groups } = validateFollowGroupingPlan(followLastResult.retryPlan);
-    const prepared = prepareFollowGroupingPlan(groups, data.followings, data.groups);
-    await executeFollowImport(prepared, followLastResult.retryPlan.mode || 'move', controller, progress);
-  });
-
-  el('follow-download').onclick = () => {
-    if (!followLastResult?.failed || !followLastResult?.retryPlan) return;
-    downloadTextFile(
-      'bilibili_未导入关注分组.json',
-      JSON.stringify(followLastResult.retryPlan, null, 2),
-      'application/json;charset=utf-8',
-    );
-  };
-
-  for (const field of [input, followPlanInput]) {
-    field.addEventListener('dragover', (event) => {
-      if (!event.dataTransfer.types.includes('Files')) return;
-      event.preventDefault();
-      field.classList.add('bsm-drop-active');
-    });
-    field.addEventListener('dragleave', () => field.classList.remove('bsm-drop-active'));
-    field.addEventListener('drop', (event) => {
-      field.classList.remove('bsm-drop-active');
-      const [file] = event.dataTransfer.files;
-      if (!file) return;
-      event.preventDefault();
-      if (!/\.json$/i.test(file.name)) return showToast('请选择 .json 文件', 'warn');
-      void runWorkbenchTask(view, async () => {
-        field.value = await file.text();
-        field.dispatchEvent(new Event('input'));
-      });
-    });
-  }
-  initialFoldersTask = runWorkbenchTask(view, refreshFolders);
-  return {
-    onOpen(options) {
-      if (options?.tab) activateTab(options.tab);
-    },
-  };
-}
-
-
   // ==================== ui/views/settings-view.js ====================
 function mountSettingsView(view, { applyTheme, setHeaderActions }) {
   view.innerHTML = `
@@ -11799,6 +13606,13 @@ function mountSettingsView(view, { applyTheme, setHeaderActions }) {
 
 
   // ==================== ui/shell.js ====================
+const WORKBENCH_TAB_IDS = ['favorites', 'follow', 'fix', 'settings'];
+
+function resolveWorkbenchTab(key, fallback = 'favorites') {
+  if (WORKBENCH_TAB_IDS.includes(key)) return key;
+  return WORKBENCH_TAB_IDS.includes(fallback) ? fallback : 'favorites';
+}
+
 function resolveDefaultTabForRoute(pathname = typeof location !== 'undefined' ? location.pathname : '') {
   const path = String(pathname || '');
   if (/\/(?:relation|fans)\/(?:follow|fans)(?:\b|\/|\?|#|$)/.test(path)) return 'follow';
@@ -11834,6 +13648,7 @@ function createWorkbench() {
           <header class="bsm-topbar">
             <div class="bsm-topbar-left">
               <h2 class="bsm-topbar-title" id="bsm-view-title"></h2>
+              <div class="bsm-topbar-tabs" data-topbar-tabs hidden></div>
               <div class="bsm-topbar-status" data-topbar-status></div>
             </div>
             <div class="bsm-topbar-right">
@@ -11852,6 +13667,7 @@ function createWorkbench() {
   const backdrop = root.querySelector('.bsm-backdrop');
   const sidebar = root.querySelector('nav');
   const title = root.querySelector('h2');
+  const topbarTabs = root.querySelector('[data-topbar-tabs]');
   const topbarStatus = root.querySelector('[data-topbar-status]');
   const topbarActions = root.querySelector('[data-topbar-actions]');
   const content = root.querySelector('.bsm-view-container');
@@ -11870,22 +13686,26 @@ function createWorkbench() {
     ['favorites', '收藏管理', 'star', mountFavManagerView],
     ['follow', '关注管理', 'users', mountFollowView],
     ['fix', '失效修复', 'wrench', mountFavFixView],
-    ['classifier', 'AI 与分区分类', 'sparkles', mountClassifierView],
     ['settings', '设置', 'settings', mountSettingsView],
   ];
   const panels = new Map();
   const panelHooks = new Map();
+  const headerTabNodes = new Map();
   const headerActionNodes = new Map();
   const headerStatusText = new Map();
-  let active = uiPrefsStore.get('lastTab', 'favorites');
-  if (!tabs.some(([id]) => id === active)) active = 'favorites';
+  let active = resolveWorkbenchTab(uiPrefsStore.get('lastTab', 'favorites'));
 
   function syncHeaderBusy() {
-    topbarActions.inert = Boolean(panels.get(active)?.dataset.busy);
+    const busy = Boolean(panels.get(active)?.dataset.busy);
+    topbarActions.inert = busy;
+    topbarTabs.inert = busy;
   }
   content.addEventListener('bsm-task-state', syncHeaderBusy);
 
   function syncTopbarForView(viewId) {
+    const tabNode = headerTabNodes.get(viewId) || null;
+    topbarTabs.replaceChildren(...(tabNode ? [tabNode] : []));
+    topbarTabs.hidden = !tabNode;
     topbarStatus.textContent = headerStatusText.get(viewId) || '';
     topbarStatus.hidden = !topbarStatus.textContent;
     const nodes = headerActionNodes.get(viewId) || [];
@@ -11929,7 +13749,13 @@ function createWorkbench() {
       panel.className = 'bsm-workbench-view';
       content.append(panel);
       panels.set(resolvedKey, panel);
+      const setHeaderTabs = (node) => {
+        if (node) headerTabNodes.set(resolvedKey, node);
+        else headerTabNodes.delete(resolvedKey);
+        if (active === resolvedKey) syncTopbarForView(resolvedKey);
+      };
       const setHeaderActions = (...nodes) => {
+        closeOpenDropdowns();
         headerActionNodes.set(resolvedKey, nodes.filter(Boolean));
         if (active === resolvedKey) syncTopbarForView(resolvedKey);
       };
@@ -11940,7 +13766,7 @@ function createWorkbench() {
           topbarStatus.hidden = !topbarStatus.textContent;
         }
       };
-      const hook = mount(panel, { getOwner, applyTheme, openView: open, setHeaderActions, setHeaderStatus });
+      const hook = mount(panel, { getOwner, applyTheme, openView: open, setHeaderTabs, setHeaderActions, setHeaderStatus });
       if (hook) panelHooks.set(resolvedKey, hook);
     }
     syncTopbarForView(resolvedKey);
@@ -12091,10 +13917,11 @@ function startSpaceManager() {
   const workbench = createWorkbench();
   if (typeof GM_registerMenuCommand === 'function') {
     GM_registerMenuCommand('打开空间管理器', () => workbench.open());
-    GM_registerMenuCommand('收藏管理', () => workbench.open('favorites'));
-    GM_registerMenuCommand('关注管理', () => workbench.open('follow'));
-    GM_registerMenuCommand('AI 分组导入', () => workbench.open('classifier'));
-    GM_registerMenuCommand('关注 AI 分组', () => workbench.open('classifier', { tab: 'follow-ai' }));
+    GM_registerMenuCommand('收藏管理', () => workbench.open('favorites', { tab: 'list' }));
+    GM_registerMenuCommand('收藏 AI 分组', () => workbench.open('favorites', { tab: 'ai' }));
+    GM_registerMenuCommand('收藏按分区分类', () => workbench.open('favorites', { tab: 'zones' }));
+    GM_registerMenuCommand('关注管理', () => workbench.open('follow', { tab: 'list' }));
+    GM_registerMenuCommand('关注 AI 分组', () => workbench.open('follow', { tab: 'ai' }));
   }
   if (settingsStore.get('enableNativeFavFix')) startNativeFavFixer();
   if (settingsStore.get('enableNativeInfiniteScroll')) startNativeFavPager();

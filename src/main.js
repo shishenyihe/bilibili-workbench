@@ -83,10 +83,11 @@ function startSpaceManager() {
   const workbench = createWorkbench();
   if (typeof GM_registerMenuCommand === 'function') {
     GM_registerMenuCommand('打开空间管理器', () => workbench.open());
-    GM_registerMenuCommand('收藏管理', () => workbench.open('favorites'));
-    GM_registerMenuCommand('关注管理', () => workbench.open('follow'));
-    GM_registerMenuCommand('AI 分组导入', () => workbench.open('classifier'));
-    GM_registerMenuCommand('关注 AI 分组', () => workbench.open('classifier', { tab: 'follow-ai' }));
+    GM_registerMenuCommand('收藏管理', () => workbench.open('favorites', { tab: 'list' }));
+    GM_registerMenuCommand('收藏 AI 分组', () => workbench.open('favorites', { tab: 'ai' }));
+    GM_registerMenuCommand('收藏按分区分类', () => workbench.open('favorites', { tab: 'zones' }));
+    GM_registerMenuCommand('关注管理', () => workbench.open('follow', { tab: 'list' }));
+    GM_registerMenuCommand('关注 AI 分组', () => workbench.open('follow', { tab: 'ai' }));
   }
   if (settingsStore.get('enableNativeFavFix')) startNativeFavFixer();
   if (settingsStore.get('enableNativeInfiniteScroll')) startNativeFavPager();

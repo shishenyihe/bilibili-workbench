@@ -417,6 +417,97 @@ export function bindAutoLoadMore(button, onLoadMore) {
   return observer;
 }
 
+export function createSegmentedTabs({ ariaLabel = '切换视图', tabs = [], active = '', onChange = null }) {
+  const wrap = document.createElement('div');
+  wrap.className = 'bsm-tabs bsm-topbar-seg';
+  wrap.setAttribute('aria-label', ariaLabel);
+  const buttons = new Map();
+  let current = tabs.some((t) => t.id === active) ? active : (tabs[0]?.id || '');
+
+  const syncDom = () => {
+    for (const [id, btn] of buttons) {
+      const isActive = id === current;
+      btn.classList.toggle('active', isActive);
+      btn.setAttribute('aria-pressed', String(isActive));
+    }
+  };
+
+  const setActive = (tabId, { silent = false } = {}) => {
+    if (!buttons.has(tabId)) return false;
+    const changed = tabId !== current;
+    current = tabId;
+    syncDom();
+    if (!silent && changed) onChange?.(tabId);
+    return true;
+  };
+
+  for (const tab of tabs) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'bsm-tab';
+    btn.dataset.subtab = tab.id;
+    btn.textContent = tab.label;
+    btn.addEventListener('click', () => setActive(tab.id));
+    buttons.set(tab.id, btn);
+    wrap.appendChild(btn);
+  }
+  syncDom();
+  return {
+    el: wrap,
+    setActive,
+    getActive: () => current,
+  };
+}
+
+export function bindJsonDropInput({ view, dropZone, textarea, fileInput, triggerBtn, fileLabelEl = null, onTextLoaded = null }) {
+  const loadFile = (file) => {
+    if (!file) return;
+    if (!/\.json$/i.test(file.name)) {
+      showToast('请选择 .json 文件', 'warn');
+      return;
+    }
+    const runner = async () => {
+      const text = await file.text();
+      textarea.value = text;
+      if (fileLabelEl) fileLabelEl.textContent = `已载入：${file.name}`;
+      textarea.dispatchEvent(new Event('input'));
+      onTextLoaded?.(text, file.name);
+    };
+    if (view) void runWorkbenchTask(view, runner);
+    else void runner();
+  };
+
+  if (triggerBtn && fileInput) {
+    triggerBtn.addEventListener('click', () => fileInput.click());
+  }
+  if (fileInput) {
+    fileInput.addEventListener('change', () => {
+      const file = fileInput.files?.[0];
+      fileInput.value = '';
+      if (file) loadFile(file);
+    });
+  }
+  const targets = [dropZone, textarea].filter(Boolean);
+  for (const target of targets) {
+    target.addEventListener('dragover', (event) => {
+      if (!event.dataTransfer?.types?.includes('Files')) return;
+      event.preventDefault();
+      (dropZone || target).classList.add('bsm-drop-active');
+    });
+    target.addEventListener('dragleave', (event) => {
+      if (dropZone && dropZone.contains(event.relatedTarget)) return;
+      (dropZone || target).classList.remove('bsm-drop-active');
+    });
+    target.addEventListener('drop', (event) => {
+      (dropZone || target).classList.remove('bsm-drop-active');
+      const file = event.dataTransfer?.files?.[0];
+      if (!file) return;
+      event.preventDefault();
+      loadFile(file);
+    });
+  }
+}
+
 export function setWorkbenchOptions(select, options, placeholder = '请选择') {
   const selected = select.value;
   select.replaceChildren(new Option(placeholder, ''), ...options.map(([label, value]) => new Option(label, value)));

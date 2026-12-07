@@ -16,10 +16,12 @@ import { openUnfollowHistoryDrawer, recordBatchUnfollowHistory } from '../../mod
 import { createPauseController, runWithConcurrency } from '../../core/http.js';
 import { chunkArray, debounce, downloadTextFile, formatDate, getSpaceMid, normalizeImgUrl } from '../../core/utils.js';
 import { settingsStore, uiPrefsStore, unfollowHistoryStore, UP_EXTENDED_CACHE_TTL, upExtendedCache } from '../../core/storage.js';
+import { ICONS } from '../icons.js';
 import {
-  bindAutoLoadMore, confirmDialog, createDropdownMenu, createProgressPanel, openDrawer, openModal, runWorkbenchTask,
-  setWorkbenchOptions, showToast, workbenchButton,
+  bindAutoLoadMore, confirmDialog, createDropdownMenu, createProgressPanel, createSegmentedTabs, openDrawer, openModal,
+  runWorkbenchTask, setWorkbenchOptions, showToast, workbenchButton,
 } from '../components.js';
+import { mountFollowAiPanel } from './follow-ai-panel.js';
 
 function createSpaceLink(mid) {
   const link = document.createElement('a');
@@ -29,86 +31,120 @@ function createSpaceLink(mid) {
   return link;
 }
 
-export function mountFollowView(view, { openView, setHeaderActions } = {}) {
+export function mountFollowView(view, { getOwner, setHeaderTabs, setHeaderActions, setHeaderStatus } = {}) {
   view.innerHTML = `
-    <div class="bsm-view-toolbar">
-      <div class="bsm-row bsm-wrap">
-        <label>空间 UID <input class="bsm-input" inputmode="numeric" data-uid></label>
-        <button type="button" class="bsm-btn bsm-btn-primary" data-load>读取关注列表</button>
-        <span data-count role="status"></span>
-      </div>
-      <div class="bsm-row bsm-wrap">
-        <input type="search" class="bsm-input" data-filter="includeKeyword" placeholder="搜索昵称、UID、签名" aria-label="搜索关注">
-        <label>筛选分组 <select class="bsm-select" data-group-filter aria-label="按分组筛选"></select></label>
-        <label>活跃度 <select class="bsm-select" data-activity-filter aria-label="按沉寂时间筛选">
-          <option value="all">全部活跃度</option>
-          <option value="gte_1m">超过 1 个月无动作（含更久）</option>
-          <option value="gte_3m">超过 3 个月无动作（含更久）</option>
-          <option value="gte_6m">超过 6 个月无动作（含更久）</option>
-          <option value="gte_1y">超过 1 年无动作（含更久）</option>
-          <option value="gte_2y">超过 2 年无动作</option>
-          <option value="no_activity">从未发过视频/动态</option>
-          <option value="over_1m">仅 1~3 个月无动作</option>
-          <option value="over_3m">仅 3~6 个月无动作</option>
-          <option value="over_6m">仅 6 个月~1 年无动作</option>
-          <option value="over_1y">仅 1~2 年无动作</option>
-          <option value="active_1m">1 个月内有动作</option>
-          <option value="unscanned">未扫描</option>
-        </select></label>
-        <label>排序 <select class="bsm-select" data-sort aria-label="排序"><option value="mtime_desc">最近关注</option><option value="mtime_asc">最早关注</option><option value="name_asc">昵称</option><option value="checked_first">已选优先</option><option value="inactive_first">沉寂最久优先</option></select></label>
-      </div>
-      <div class="bsm-activity-pills" data-activity-pills hidden></div>
-      <details class="bsm-stack">
-        <summary>更多筛选</summary>
-        <div class="bsm-row bsm-wrap" data-filters>
-          <input type="search" class="bsm-input" data-filter="excludeKeyword" placeholder="排除关键字" aria-label="排除关键字">
-          <label>关注起始日 <input type="date" class="bsm-input" data-filter="afterDate"></label>
-          <label>关注截止日 <input type="date" class="bsm-input" data-filter="beforeDate"></label>
+    <div class="bsm-subview" data-subpanel="list">
+      <div class="bsm-split-view">
+        <aside class="bsm-rail" aria-label="关注分组列表">
+          <div class="bsm-rail-header">
+            <span class="bsm-rail-title">关注分组</span>
+            <div class="bsm-rail-actions">
+              <button type="button" class="bsm-icon-btn" data-reload-follows title="刷新关注列表" aria-label="刷新关注列表">${ICONS.refresh}</button>
+              <button type="button" class="bsm-icon-btn" data-new title="新建关注分组" aria-label="新建关注分组" hidden>${ICONS.plus}</button>
+            </div>
+          </div>
+          <div class="bsm-rail-uid-bar" data-uid-bar>
+            <div class="bsm-rail-uid-summary">
+              <span class="bsm-rail-uid-label" data-uid-label>我的关注</span>
+              <div class="bsm-row" style="gap:4px;">
+                <button type="button" class="bsm-btn bsm-btn-ghost bsm-btn-sm" data-back-self hidden>回本人</button>
+                <button type="button" class="bsm-btn bsm-btn-ghost bsm-btn-sm" data-toggle-uid>切换</button>
+              </div>
+            </div>
+            <div class="bsm-rail-uid-editor" data-uid-editor hidden>
+              <input class="bsm-input" inputmode="numeric" data-uid placeholder="输入空间 UID" aria-label="空间 UID">
+              <button type="button" class="bsm-btn bsm-btn-primary bsm-btn-sm" data-load>读取</button>
+            </div>
+          </div>
+          <div class="bsm-rail-list" data-group-rail></div>
+        </aside>
+        <div class="bsm-split-main">
+          <div class="bsm-filter-bar">
+            <div class="bsm-filter-row">
+              <input type="search" class="bsm-input bsm-search-input" data-filter="includeKeyword" placeholder="搜索昵称、UID、签名" aria-label="搜索关注">
+              <select class="bsm-select" data-activity-filter aria-label="按沉寂时间筛选">
+                <option value="all">全部活跃度</option>
+                <option value="gte_1m">超过 1 个月无动作（含更久）</option>
+                <option value="gte_3m">超过 3 个月无动作（含更久）</option>
+                <option value="gte_6m">超过 6 个月无动作（含更久）</option>
+                <option value="gte_1y">超过 1 年无动作（含更久）</option>
+                <option value="gte_2y">超过 2 年无动作</option>
+                <option value="no_activity">从未发过视频/动态</option>
+                <option value="over_1m">仅 1~3 个月无动作</option>
+                <option value="over_3m">仅 3~6 个月无动作</option>
+                <option value="over_6m">仅 6 个月~1 年无动作</option>
+                <option value="over_1y">仅 1~2 年无动作</option>
+                <option value="active_1m">1 个月内有动作</option>
+                <option value="unscanned">未扫描</option>
+              </select>
+              <select class="bsm-select" data-sort aria-label="排序">
+                <option value="mtime_desc">最近关注</option>
+                <option value="mtime_asc">最早关注</option>
+                <option value="name_asc">昵称</option>
+                <option value="checked_first">已选优先</option>
+                <option value="inactive_first">沉寂最久优先</option>
+              </select>
+              <button type="button" class="bsm-btn bsm-btn-sm bsm-filter-toggle" data-toggle-advanced aria-expanded="false">${ICONS.filter} 高级筛选</button>
+            </div>
+            <div class="bsm-advanced-filters" data-filters hidden>
+              <input type="search" class="bsm-input" data-filter="excludeKeyword" placeholder="排除关键字" aria-label="排除关键字">
+              <label>起始日 <input type="date" class="bsm-input" data-filter="afterDate"></label>
+              <label>截止日 <input type="date" class="bsm-input" data-filter="beforeDate"></label>
+            </div>
+            <div class="bsm-activity-pills" data-activity-pills hidden></div>
+          </div>
+          <div class="bsm-list-subbar">
+            <div class="bsm-list-subbar-left">
+              <label class="bsm-inline-check"><input type="checkbox" data-select-all> 全选筛选</label>
+              <button type="button" class="bsm-btn bsm-btn-sm bsm-btn-ghost" data-invert>反选</button>
+              <button type="button" class="bsm-btn bsm-btn-sm bsm-btn-ghost" data-between>间选</button>
+              <select class="bsm-select" style="padding:3px 7px;font-size:12px;" data-quick aria-label="快捷选择条件">
+                <option value="">快捷选择</option><option value="mutual">互关</option><option value="invalid">失效账号</option><option value="recent">最近关注</option>
+                <option value="long_ago">两年前关注</option><option value="special">特别关注</option><option value="whisper">悄悄关注</option>
+                <option value="vip">大会员</option><option value="verified">认证账号</option><option value="grouped">有分组</option>
+              </select>
+              <button type="button" class="bsm-btn bsm-btn-sm" data-add-quick>加选</button>
+              <button type="button" class="bsm-btn bsm-btn-sm" data-remove-quick>减选</button>
+            </div>
+            <div class="bsm-list-subbar-stats" data-count role="status"></div>
+          </div>
+          <div class="bsm-view-body">
+            <div class="bsm-user-list" data-results></div>
+            <button type="button" class="bsm-btn" data-more hidden>显示更多</button>
+          </div>
+          <div class="bsm-view-dock bsm-dock-contextual" data-dock hidden>
+            <div class="bsm-dock-group">
+              <button type="button" class="bsm-dock-pill" data-selection aria-pressed="false"></button>
+              <button type="button" class="bsm-btn bsm-btn-sm bsm-btn-ghost" data-clear>清空</button>
+            </div>
+            <div class="bsm-dock-group" data-manage hidden>
+              <select class="bsm-select" data-target aria-label="目标关注分组"></select>
+              <button type="button" class="bsm-btn bsm-btn-sm" data-move>移动到分组</button>
+              <button type="button" class="bsm-btn bsm-btn-sm" data-copy>复制到分组</button>
+              <button type="button" class="bsm-btn bsm-btn-sm bsm-btn-danger" data-unfollow>取消关注所选</button>
+            </div>
+            <button type="button" class="bsm-btn bsm-btn-sm" data-experimental hidden></button>
+          </div>
         </div>
-      </details>
-    </div>
-    <div class="bsm-view-body">
-    <div class="bsm-user-list" data-results></div>
-    <button type="button" class="bsm-btn" data-more hidden>显示更多</button>
-    </div>
-    <div class="bsm-view-dock">
-      <button type="button" class="bsm-dock-pill" data-selection aria-pressed="false"></button>
-      <div class="bsm-dock-group">
-        <button type="button" class="bsm-btn" data-select>全选筛选结果</button>
-        <button type="button" class="bsm-btn" data-invert>反选</button>
-        <button type="button" class="bsm-btn" data-between>间选</button>
-        <button type="button" class="bsm-btn" data-clear>清空选择</button>
-        <select class="bsm-select" data-quick aria-label="快捷选择条件">
-          <option value="">快捷选择</option><option value="mutual">互关</option><option value="invalid">失效账号</option><option value="recent">最近关注</option>
-          <option value="long_ago">两年前关注</option><option value="special">特别关注</option><option value="whisper">悄悄关注</option>
-          <option value="vip">大会员</option><option value="verified">认证账号</option><option value="grouped">有分组</option>
-        </select>
-        <button type="button" class="bsm-btn" data-add-quick>加选</button>
-        <button type="button" class="bsm-btn" data-remove-quick>减选</button>
-        <button type="button" class="bsm-btn" data-uids>导出 UID</button>
-        <button type="button" class="bsm-btn" data-json>导出 JSON</button>
-        <button type="button" class="bsm-btn" data-full>导出完整 JSON</button>
-        <button type="button" class="bsm-btn" data-scan-activity title="扫描当前列表 UP 主的最近投稿与动态时间（带 7 天缓存）">扫描活跃度</button>
-        <button type="button" class="bsm-btn bsm-btn-blue" data-ai-group>AI 分组导出/导入</button>
       </div>
-      <div class="bsm-dock-group" data-manage hidden>
-        <label>目标分组 <select class="bsm-select" data-target aria-label="目标关注分组"></select></label>
-        <button type="button" class="bsm-btn" data-move>移动到分组</button>
-        <button type="button" class="bsm-btn" data-copy>复制到分组</button>
-        <button type="button" class="bsm-btn" data-new>新建分组</button>
-        <button type="button" class="bsm-btn" data-rename>重命名分组</button>
-        <button type="button" class="bsm-btn" data-delete>删除分组</button>
-        <button type="button" class="bsm-btn" data-import>导入关注</button>
-        <button type="button" class="bsm-btn bsm-btn-danger" data-unfollow>取消关注所选</button>
-        <button type="button" class="bsm-btn bsm-btn-danger" data-unfollow-by-id>按 UID 取消关注</button>
-      </div>
-      <button type="button" class="bsm-btn" data-experimental hidden></button>
-        </div>
+    </div>
+    <div class="bsm-subview" data-subpanel="ai" hidden></div>
+    <div hidden data-header-staging>
+      <button type="button" class="bsm-btn bsm-btn-sm" data-scan-activity title="扫描当前列表 UP 主的最近投稿与动态时间（带 7 天缓存）">扫描活跃度</button>
+      <button type="button" class="bsm-btn" data-uids>导出 UID</button>
+      <button type="button" class="bsm-btn" data-json>导出 JSON</button>
+      <button type="button" class="bsm-btn" data-full>导出完整 JSON</button>
+      <button type="button" class="bsm-btn" data-import>导入关注</button>
+      <button type="button" class="bsm-btn bsm-btn-danger" data-unfollow-by-id>按 UID 取消关注</button>
+    </div>
   `;
+
   const headerControls = new Map();
-  const el = (key) => headerControls.get(key) || view.querySelector('[data-' + key + ']');
+  const listPanel = view.querySelector('[data-subpanel="list"]');
+  const headerStaging = view.querySelector('[data-header-staging]');
+  const el = (key) => headerControls.get(key) || listPanel.querySelector('[data-' + key + ']') || headerStaging?.querySelector('[data-' + key + ']');
   const headerControl = (key) => {
-    const node = el(key);
+    const node = headerStaging?.querySelector('[data-' + key + ']') || el(key);
     headerControls.set(key, node);
     return node;
   };
@@ -128,7 +164,10 @@ export function mountFollowView(view, { openView, setHeaderActions } = {}) {
     select.append(new Option('全部' + label, 'all'), ...options.map(([text, value]) => new Option(text, value)));
     el('filters').append(select);
   }
-  let model = { followings: [], tagMap: {} };
+
+  let activeSubTab = 'list';
+  let currentGroupKey = 'all';
+  let model = { followings: [], groups: [], tagMap: {}, isSelf: false, uid: '', selfUid: '' };
   let checked = new Set();
   let onlySelected = false;
   let lastCheckedMid = '';
@@ -136,13 +175,29 @@ export function mountFollowView(view, { openView, setHeaderActions } = {}) {
   let dragTargetChecked = true;
   let dragSuppressClick = false;
   let limit = 60;
+  let listHeaderNodes = [];
+  let initialLoadTask = null;
   const extended = new Map();
+
+  setHeaderStatus?.('');
   el('uid').value = getSpaceMid();
   const sort = el('sort');
   sort.append(...[
     ['大会员优先', 'vip_first'], ['非大会员优先', 'vip_last'], ['认证优先', 'verify_first'], ['未认证优先', 'verify_last'],
     ['失效优先', 'invalid_first'], ['特别关注优先', 'special_first'], ['互关优先', 'mutual_first'],
   ].map(([label, value]) => new Option(label, value)));
+
+  function getValidGroupIds(data = model) {
+    return new Set(
+      (data.groups || []).map((g) => Number(g.tagid)).filter((id) => Number.isInteger(id) && id > 0),
+    );
+  }
+
+  function syncAdvancedFilterBadge() {
+    const advControls = [...el('filters').querySelectorAll('[data-filter]')];
+    const hasActive = advControls.some((ctrl) => (ctrl.tagName === 'SELECT' ? ctrl.value !== 'all' : Boolean(ctrl.value)));
+    el('toggle-advanced').classList.toggle('has-active', hasActive);
+  }
 
   function getActivityExt(mid) {
     const id = String(mid || '');
@@ -203,10 +258,8 @@ export function mountFollowView(view, { openView, setHeaderActions } = {}) {
 
   function visibleFollows() {
     const values = Object.fromEntries([...view.querySelectorAll('[data-filter]')].map((input) => [input.dataset.filter, input.value]));
-    values.groupId = el('group-filter').value || 'all';
-    values.validGroupIds = new Set(
-      (model.groups || []).map((g) => Number(g.tagid)).filter((id) => Number.isInteger(id) && id > 0),
-    );
+    values.groupId = currentGroupKey || 'all';
+    values.validGroupIds = getValidGroupIds();
     const actFilter = el('activity-filter').value || 'all';
     let users = filterFollowings(onlySelected ? model.followings.filter(({ mid }) => checked.has(String(mid))) : model.followings, values);
     if (actFilter !== 'all') {
@@ -232,6 +285,96 @@ export function mountFollowView(view, { openView, setHeaderActions } = {}) {
       });
     }
     return sortFollowings(users, sort.value, checked);
+  }
+
+  function renderGroupRail() {
+    const rail = el('group-rail');
+    rail.replaceChildren();
+    const validGroupIds = getValidGroupIds();
+    const allCount = model.followings.length;
+    const ungroupedCount = filterFollowings(model.followings, { groupId: 'ungrouped', validGroupIds }).length;
+    const groupedCount = filterFollowings(model.followings, { groupId: 'grouped', validGroupIds }).length;
+    const customGroups = (model.groups || []).filter(({ tagid }) => Number(tagid) > 0);
+
+    const makeRow = ({ key, label, count, group = null }) => {
+      const canManage = Boolean(group && model.isSelf);
+      const item = document.createElement('div');
+      item.className = 'bsm-rail-item' + (String(currentGroupKey) === String(key) ? ' active' : '') + (canManage ? '' : ' no-actions');
+      const mainBtn = document.createElement('button');
+      mainBtn.type = 'button';
+      mainBtn.className = 'bsm-rail-item-btn';
+      mainBtn.title = label;
+      mainBtn.setAttribute('aria-pressed', String(String(currentGroupKey) === String(key)));
+      const nameSpan = document.createElement('span');
+      nameSpan.className = 'bsm-rail-item-name';
+      nameSpan.textContent = label;
+      mainBtn.append(nameSpan);
+      mainBtn.onclick = () => {
+        if (String(currentGroupKey) === String(key)) return;
+        currentGroupKey = String(key);
+        limit = 60;
+        renderGroupRail();
+        renderFollows();
+      };
+      const countSpan = document.createElement('span');
+      countSpan.className = 'bsm-rail-item-count';
+      countSpan.textContent = String(count);
+      item.append(mainBtn, countSpan);
+
+      if (canManage) {
+        const actions = document.createElement('div');
+        actions.className = 'bsm-rail-item-actions';
+        const renameBtn = document.createElement('button');
+        renameBtn.type = 'button';
+        renameBtn.className = 'bsm-icon-btn';
+        renameBtn.title = '重命名分组';
+        renameBtn.setAttribute('aria-label', '重命名分组 ' + group.name);
+        renameBtn.innerHTML = ICONS.edit;
+        renameBtn.onclick = (e) => {
+          e.stopPropagation();
+          void handleRenameGroup(group);
+        };
+        const deleteBtn = document.createElement('button');
+        deleteBtn.type = 'button';
+        deleteBtn.className = 'bsm-icon-btn is-danger';
+        deleteBtn.title = '删除分组';
+        deleteBtn.setAttribute('aria-label', '删除分组 ' + group.name);
+        deleteBtn.innerHTML = ICONS.trash;
+        deleteBtn.onclick = (e) => {
+          e.stopPropagation();
+          void handleDeleteGroup(group);
+        };
+        actions.append(renameBtn, deleteBtn);
+        item.append(actions);
+      }
+      return item;
+    };
+
+    rail.append(
+      makeRow({ key: 'all', label: '全部关注', count: allCount }),
+      makeRow({ key: 'ungrouped', label: '未分组', count: ungroupedCount }),
+      makeRow({ key: 'grouped', label: '已分组', count: groupedCount }),
+    );
+    if (customGroups.length) {
+      const divider = document.createElement('div');
+      divider.className = 'bsm-rail-divider';
+      rail.append(divider);
+      for (const group of customGroups) {
+        const count = filterFollowings(model.followings, { groupId: String(group.tagid), validGroupIds }).length;
+        rail.append(makeRow({ key: String(group.tagid), label: group.name, count, group }));
+      }
+    }
+  }
+
+  function syncUidHeader() {
+    const uidBar = el('uid-bar');
+    const isOther = Boolean(model.uid && !model.isSelf);
+    uidBar.classList.toggle('is-other', isOther);
+    el('uid-label').textContent = model.uid
+      ? (model.isSelf ? `我的关注` : `空间 ${model.uid}`)
+      : '未加载空间';
+    el('uid-label').title = model.uid ? `UID: ${model.uid}` : '';
+    el('back-self').hidden = !(isOther && model.selfUid);
   }
 
   async function showUp(user) {
@@ -304,13 +447,19 @@ export function mountFollowView(view, { openView, setHeaderActions } = {}) {
     if (settingsStore.get('autoExtendUserInfo')) void runWorkbenchTask(body, renderDetail);
   }
 
-  function updateFollowCount(shown) {
-    el('count').textContent = `共 ${model.followings.length} 人，筛选 ${shown} 人，已选 ${checked.size} 人`;
+  function updateFollowCount(list) {
+    const shown = list.length;
+    el('count').textContent = `共 ${model.followings.length} 人 · 筛选 ${shown} 人`;
+    const visibleChecked = list.filter(({ mid }) => checked.has(String(mid))).length;
+    const selectAllBox = el('select-all');
+    selectAllBox.checked = shown > 0 && visibleChecked === shown;
+    selectAllBox.indeterminate = visibleChecked > 0 && visibleChecked < shown;
     const selection = el('selection');
-    selection.textContent = '已选 ' + checked.size + ' / 筛选 ' + shown + ' 人';
+    selection.textContent = `已选 ${checked.size} / 筛选 ${shown} 人`;
     selection.classList.toggle('active', onlySelected);
     selection.setAttribute('aria-pressed', String(onlySelected));
     selection.disabled = !checked.size && !onlySelected;
+    el('dock').hidden = !checked.size && !onlySelected;
     for (const key of ['clear', 'move', 'copy', 'unfollow']) el(key).disabled = !checked.size;
   }
 
@@ -337,9 +486,10 @@ export function mountFollowView(view, { openView, setHeaderActions } = {}) {
   });
 
   function renderFollows() {
+    syncAdvancedFilterBadge();
     renderActivityPills();
     const list = visibleFollows();
-    updateFollowCount(list.length);
+    updateFollowCount(list);
     el('more').hidden = list.length <= limit;
     el('results').replaceChildren(...list.slice(0, limit).map((user) => {
       const id = String(user.mid);
@@ -360,7 +510,7 @@ export function mountFollowView(view, { openView, setHeaderActions } = {}) {
         applyRowSelection(id, input.checked, false, list);
         row.classList.toggle('selected', input.checked);
         if (onlySelected && !checked.has(id) && !dragSelecting) renderFollows();
-        else updateFollowCount(list.length);
+        else updateFollowCount(list);
       };
       const avatarLink = createSpaceLink(id);
       const avatarLabel = '打开 ' + (user.uname || id) + ' 的空间（新标签页）';
@@ -406,7 +556,7 @@ export function mountFollowView(view, { openView, setHeaderActions } = {}) {
         input.checked = dragTargetChecked;
         row.classList.toggle('selected', dragTargetChecked);
         if (onlySelected && !checked.has(id) && !dragSelecting) renderFollows();
-        else updateFollowCount(list.length);
+        else updateFollowCount(list);
       };
       row.onclick = (event) => {
         if (dragSuppressClick) return;
@@ -420,39 +570,41 @@ export function mountFollowView(view, { openView, setHeaderActions } = {}) {
         input.checked = nextChecked;
         row.classList.toggle('selected', nextChecked);
         if (onlySelected && !checked.has(id) && !dragSelecting) renderFollows();
-        else updateFollowCount(list.length);
+        else updateFollowCount(list);
       };
       row.append(input, avatarLink, name, meta);
       return row;
     }));
     if (!list.length) {
       const activity = el('activity-filter');
-      const group = el('group-filter');
       const inputs = [...view.querySelectorAll('[data-filter]')];
-      const filtered = [...inputs, activity, group].some(({ value }) => value && value !== 'all');
+      const filtered = currentGroupKey !== 'all' || [...inputs, activity].some(({ value }) => value && value !== 'all');
       el('results').textContent = model.followings.length ? '没有符合条件的用户' : '列表暂无用户';
       if (filtered) el('results').append(workbenchButton('清除筛选', () => {
-        for (const input of [...inputs, activity, group]) input.value = input.tagName === 'SELECT' ? 'all' : '';
+        currentGroupKey = 'all';
+        renderGroupRail();
+        for (const input of [...inputs, activity]) input.value = input.tagName === 'SELECT' ? 'all' : '';
         onFilterChange();
       }, 'ghost'));
     }
   }
 
-  async function refreshFollows(controller, progress, force = true) {
-    const uid = el('uid').value.trim();
-    if (!/^\d+$/.test(uid)) throw new Error('请输入有效的空间 UID');
-    model = await loadFollowings({ uid, force, controller, onProgress: ({ current, total }) => {
-      progress.update(`读取关注 ${current}/${total}`, current, total);
-    } });
+  function applyLoadedModel(loaded) {
+    model = loaded;
     checked = new Set();
     onlySelected = false;
     lastCheckedMid = '';
     limit = 60;
-    const groups = model.groups.filter(({ tagid }) => Number(tagid) > 0).map(({ name, tagid }) => [name, tagid]);
-    setWorkbenchOptions(el('group-filter'), [['默认分组（未分组）', 'ungrouped'], ['已分组', 'grouped'], ...groups], '全部分组');
-    setWorkbenchOptions(el('target'), [['默认分组', 0], ...groups], '选择分组');
+    const customGroups = (model.groups || []).filter(({ tagid }) => Number(tagid) > 0);
+    if (!['all', 'ungrouped', 'grouped'].includes(currentGroupKey)
+      && !customGroups.some(({ tagid }) => String(tagid) === String(currentGroupKey))) {
+      currentGroupKey = 'all';
+    }
+    const groupOptions = customGroups.map(({ name, tagid }) => [name, tagid]);
+    setWorkbenchOptions(el('target'), [['默认分组', 0], ...groupOptions], '目标分组');
     el('manage').hidden = !model.isSelf;
-    for (const key of ['new', 'rename', 'delete', 'import', 'unfollow-by-id']) el(key).hidden = !model.isSelf;
+    el('new').hidden = !model.isSelf;
+    for (const key of ['import', 'unfollow-by-id']) el(key).hidden = !model.isSelf;
     const experimental = settingsStore.get('enableFollowExperimentals');
     el('experimental').hidden = !experimental || !model.selfUid;
     el('experimental').textContent = model.isSelf ? '批量拉黑' : '批量关注';
@@ -461,7 +613,27 @@ export function mountFollowView(view, { openView, setHeaderActions } = {}) {
       ['粉丝最多', 'follower'], ['最近投稿优先', 'latestVideoTs'], ['最近动态优先', 'latestDynamicTs'],
     ].map(([label, field]) => new Option(label, 'extended:' + field)));
     restoreSort();
+    syncUidHeader();
+    renderGroupRail();
     renderFollows();
+    followAiPanel.setViewingContext({ isSelf: model.isSelf, viewingUid: model.uid, selfUid: model.selfUid });
+    if (model.isSelf) followAiPanel.syncSelfModel(model);
+  }
+
+  async function refreshFollows(controller, progress, force = true) {
+    let uid = el('uid').value.trim();
+    if (!uid && getOwner) {
+      uid = String(await getOwner());
+      el('uid').value = uid;
+    }
+    if (!/^\d+$/.test(uid)) throw new Error('请输入有效的空间 UID');
+    const loaded = await loadFollowings({
+      uid,
+      force,
+      controller,
+      onProgress: ({ current, total }) => progress.update(`读取关注 ${current}/${total}`, current, total),
+    });
+    applyLoadedModel(loaded);
   }
 
   function runFollowTask(label, task, cancellable = false) {
@@ -475,17 +647,116 @@ export function mountFollowView(view, { openView, setHeaderActions } = {}) {
     field.className = 'bsm-input';
     field.setAttribute('aria-label', '关注分组名称');
     field.value = initial;
-    return openModal({ title, bodyNode: field, buttons: [
-      { label: '保存', variant: 'primary', onClick: () => field.value.trim() || false },
-    ] });
+    return openModal({
+      title,
+      bodyNode: field,
+      buttons: [{ label: '保存', variant: 'primary', onClick: () => field.value.trim() || false }],
+    });
   }
+
+  function handleRenameGroup(group) {
+    return runFollowTask('重命名关注分组', async (controller, progress) => {
+      const name = await editGroup('重命名关注分组', group?.name || '');
+      if (!name) return;
+      await renameFollowGroup(group.tagid, name);
+      await refreshFollows(controller, progress);
+    });
+  }
+
+  function handleDeleteGroup(group) {
+    return runFollowTask('删除关注分组', async (controller, progress) => {
+      if (!await confirmDialog('删除关注分组', '确定删除「' + group.name + '」？', { danger: true })) return;
+      await deleteFollowGroup(group.tagid);
+      if (String(currentGroupKey) === String(group.tagid)) currentGroupKey = 'all';
+      await refreshFollows(controller, progress);
+    });
+  }
+
+  // Mount integrated Follow AI sub-panel
+  const followAiPanel = mountFollowAiPanel(view.querySelector('[data-subpanel="ai"]'), {
+    view,
+    getOwner,
+    getPendingInitialTask: () => initialLoadTask,
+    onSelfFollowMutated: (freshModel) => {
+      if (freshModel && (model.isSelf || !model.uid || String(model.uid) === String(freshModel.uid))) {
+        el('uid').value = String(freshModel.uid);
+        applyLoadedModel(freshModel);
+      }
+    },
+  });
+
+  function syncTopbarActionsForTab() {
+    if (!setHeaderActions) return;
+    if (activeSubTab === 'list') setHeaderActions(...listHeaderNodes);
+    else setHeaderActions();
+  }
+
+  function activateSubTab(tabId) {
+    const resolved = tabId === 'ai' || tabId === 'follow-ai' ? 'ai' : 'list';
+    activeSubTab = resolved;
+    subTabs.setActive(resolved, { silent: true });
+    for (const panel of view.querySelectorAll('[data-subpanel]')) {
+      panel.hidden = panel.dataset.subpanel !== resolved;
+    }
+    syncTopbarActionsForTab();
+    if (resolved === 'ai') {
+      followAiPanel.setViewingContext({ isSelf: model.isSelf, viewingUid: model.uid, selfUid: model.selfUid });
+      followAiPanel.ensureLoaded();
+    }
+  }
+
+  const subTabs = createSegmentedTabs({
+    ariaLabel: '关注管理子视图',
+    tabs: [
+      { id: 'list', label: '关注列表' },
+      { id: 'ai', label: 'AI 分组' },
+    ],
+    active: 'list',
+    onChange: activateSubTab,
+  });
+  setHeaderTabs?.(subTabs.el);
+
+  // Rail UID switcher
+  el('toggle-uid').onclick = () => {
+    const editor = el('uid-editor');
+    editor.hidden = !editor.hidden;
+    if (!editor.hidden) {
+      el('uid').focus();
+      el('uid').select();
+    }
+  };
+  el('back-self').onclick = () => {
+    if (!model.selfUid) return;
+    el('uid').value = String(model.selfUid);
+    el('uid-editor').hidden = true;
+    void runFollowTask('读取关注列表', (controller, progress) => refreshFollows(controller, progress, false), true);
+  };
+  el('load').onclick = () => {
+    el('uid-editor').hidden = true;
+    void runFollowTask('读取关注列表', (controller, progress) => refreshFollows(controller, progress, true), true);
+  };
+  el('uid').addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      el('load').click();
+    }
+  });
+  el('reload-follows').onclick = () => runFollowTask('刷新关注列表', (controller, progress) => refreshFollows(controller, progress, true), true);
+
+  // Advanced filter collapse toggle
+  el('toggle-advanced').onclick = () => {
+    const box = el('filters');
+    box.hidden = !box.hidden;
+    el('toggle-advanced').setAttribute('aria-expanded', String(!box.hidden));
+  };
 
   const onFilterChange = () => { limit = 60; renderFollows(); };
   const delayedFilter = debounce(onFilterChange);
-  for (const control of view.querySelectorAll('[data-filter], [data-group-filter], [data-activity-filter]')) {
+  for (const control of view.querySelectorAll('[data-filter], [data-activity-filter]')) {
     control.addEventListener(control.type === 'search' ? 'input' : 'change',
       control.type === 'search' ? delayedFilter : onFilterChange);
   }
+
   el('scan-activity').onclick = () => runFollowTask('扫描 UP 主活跃度', async (controller, progress) => {
     const targets = visibleFollows().filter((u) => !isInvalidAccount(u));
     if (!targets.length) throw new Error('当前筛选列表没有可扫描的 UP 主');
@@ -549,9 +820,17 @@ export function mountFollowView(view, { openView, setHeaderActions } = {}) {
       showToast(`活跃度扫描完成：新扫描 ${res.fetched} 人，命中缓存 ${res.cached} 人`, 'success', 4000);
     }
   }, true);
-  el('ai-group').onclick = () => openView?.('classifier', { tab: 'follow-ai' });
+
   bindAutoLoadMore(el('more'), () => { limit += 60; renderFollows(); });
-  el('select').onclick = () => { visibleFollows().forEach((user) => checked.add(String(user.mid))); renderFollows(); };
+  el('select-all').onchange = () => {
+    const adding = el('select-all').checked;
+    for (const user of visibleFollows()) {
+      const id = String(user.mid);
+      if (adding) checked.add(id);
+      else checked.delete(id);
+    }
+    renderFollows();
+  };
   el('clear').onclick = () => { checked.clear(); onlySelected = false; lastCheckedMid = ''; renderFollows(); };
   el('invert').onclick = () => {
     for (const { mid } of visibleFollows()) {
@@ -574,6 +853,7 @@ export function mountFollowView(view, { openView, setHeaderActions } = {}) {
     renderFollows();
   };
   el('selection').onclick = () => { onlySelected = !onlySelected; renderFollows(); };
+
   for (const [key, mode] of [['add-quick', 'add'], ['remove-quick', 'remove']]) {
     el(key).onclick = () => {
       const rule = el('quick').value;
@@ -585,6 +865,7 @@ export function mountFollowView(view, { openView, setHeaderActions } = {}) {
       renderFollows();
     };
   }
+
   const restoreSort = () => {
     const saved = uiPrefsStore.get('followSort', sort.value);
     if ([...sort.options].some(({ value }) => value === saved)) sort.value = saved;
@@ -606,6 +887,7 @@ export function mountFollowView(view, { openView, setHeaderActions } = {}) {
       renderFollows();
     }, true);
   };
+
   for (const [key, format, mime] of [
     ['uids', 'uids', 'text/plain;charset=utf-8'], ['json', 'simple_json', 'application/json;charset=utf-8'], ['full', 'full_json', 'application/json;charset=utf-8'],
   ]) {
@@ -627,33 +909,20 @@ export function mountFollowView(view, { openView, setHeaderActions } = {}) {
   for (const [key, label, apply] of [['move', '移动到分组', moveUsersToFollowGroups], ['copy', '复制到分组', copyUsersToFollowGroups]]) {
     el(key).onclick = () => runFollowTask(label, async (controller, progress) => {
       const group = el('target').value;
-      if (!checked.size || !group) throw new Error('请选择用户和目标分组');
+      if (!checked.size || group === '') throw new Error('请选择用户和目标分组');
       if (!await confirmDialog(label, `将处理 ${checked.size} 位用户。`)) return;
       for (const part of chunkArray([...checked], 50)) await apply(part, [group]);
       await refreshFollows(controller, progress);
     });
   }
+
   el('new').onclick = () => runFollowTask('新建关注分组', async (controller, progress) => {
     const name = await editGroup('新建关注分组');
     if (!name) return;
     await createFollowGroup(name);
     await refreshFollows(controller, progress);
   });
-  el('rename').onclick = () => runFollowTask('重命名关注分组', async (controller, progress) => {
-    const id = el('target').value;
-    if (Number(id) <= 0) throw new Error('请选择自定义分组');
-    const name = await editGroup('重命名关注分组', model.tagMap[id]?.name);
-    if (!name) return;
-    await renameFollowGroup(id, name);
-    await refreshFollows(controller, progress);
-  });
-  el('delete').onclick = () => runFollowTask('删除关注分组', async (controller, progress) => {
-    const id = el('target').value;
-    if (Number(id) <= 0) throw new Error('请选择自定义分组');
-    if (!await confirmDialog('删除关注分组', '确定删除「' + model.tagMap[id]?.name + '」？', { danger: true })) return;
-    await deleteFollowGroup(id);
-    await refreshFollows(controller, progress);
-  });
+
   async function unfollowSelected(users, controller, progress) {
     if (!users.length) throw new Error('请先选择用户');
     if (!await confirmDialog('取消关注', `确定取消关注 ${users.length} 位用户？`, { danger: true })) return;
@@ -675,20 +944,25 @@ export function mountFollowView(view, { openView, setHeaderActions } = {}) {
     showToast(`成功 ${result.ok.length} 人（已写入取关记录），失败 ${result.failed.length} 人`, result.failed.length ? 'warn' : 'success');
     await refreshFollows(controller, progress);
   }
+
   el('unfollow').onclick = () => runFollowTask('取消关注所选用户', (controller, progress) => {
     return unfollowSelected(model.followings.filter((user) => checked.has(String(user.mid))), controller, progress);
   });
+
   el('unfollow-by-id').onclick = () => runFollowTask('按 UID 取消关注', async (controller, progress) => {
     const field = document.createElement('textarea');
     field.className = 'bsm-textarea';
     field.setAttribute('aria-label', '要取消关注的 UID 列表');
-    const raw = await openModal({ title: '粘贴要取消关注的 UID', bodyNode: field, buttons: [
-      { label: '继续', variant: 'primary', onClick: () => field.value.trim() || false },
-    ] });
+    const raw = await openModal({
+      title: '粘贴要取消关注的 UID',
+      bodyNode: field,
+      buttons: [{ label: '继续', variant: 'primary', onClick: () => field.value.trim() || false }],
+    });
     if (!raw) return;
     const ids = new Set(parseUidListInput(raw));
     await unfollowSelected(model.followings.filter((user) => ids.has(String(user.mid))), controller, progress);
   });
+
   el('experimental').onclick = () => runFollowTask(el('experimental').textContent, async (controller, progress) => {
     if (!checked.size) throw new Error('请先选择用户');
     const label = el('experimental').textContent;
@@ -700,14 +974,17 @@ export function mountFollowView(view, { openView, setHeaderActions } = {}) {
     showToast(`成功 ${result.ok.length} 人，失败 ${result.failed.length} 人`, result.failed.length ? 'warn' : 'success');
     await refreshFollows(controller, progress);
   });
+
   el('import').onclick = () => runFollowTask('导入关注', async (controller, progress) => {
     const field = document.createElement('textarea');
     field.className = 'bsm-textarea';
     field.placeholder = '粘贴 UID 列表或导出的 JSON';
     field.setAttribute('aria-label', field.placeholder);
-    const raw = await openModal({ title: '导入关注', bodyNode: field, buttons: [
-      { label: '继续', variant: 'primary', onClick: () => field.value.trim() || false },
-    ] });
+    const raw = await openModal({
+      title: '导入关注',
+      bodyNode: field,
+      buttons: [{ label: '继续', variant: 'primary', onClick: () => field.value.trim() || false }],
+    });
     if (!raw) return;
     const uids = extractUidsFromImportText(raw);
     if (!uids.length) throw new Error('没有可导入的 UID');
@@ -721,24 +998,57 @@ export function mountFollowView(view, { openView, setHeaderActions } = {}) {
     showToast(`成功 ${result.ok.length} 人，失败 ${result.failed.length} 人`, result.failed.length ? 'warn' : 'success');
     await refreshFollows(controller, progress);
   });
+
   if (setHeaderActions) {
-    const manageKeys = ['new', 'rename', 'delete', 'import', 'unfollow-by-id'];
     const history = workbenchButton('取关记录', openUnfollowHistoryDrawer);
-    const exportMenu = createDropdownMenu({ label: '导出', items: ['uids', 'json', 'full'].map((key) => ({ node: headerControl(key) })) });
+    const exportMenu = createDropdownMenu({
+      label: '导出',
+      items: ['uids', 'json', 'full'].map((key) => ({ node: headerControl(key) })),
+    });
     const moreMenu = createDropdownMenu({
       label: '更多',
-      items: [{ node: history }, ...['scan-activity', ...manageKeys, 'experimental'].map((key) => ({ node: headerControl(key) }))],
+      items: [
+        { node: history },
+        { divider: true },
+        ...['import', 'unfollow-by-id'].map((key) => ({ node: headerControl(key) })),
+      ],
     });
-    for (const key of manageKeys) el(key).hidden = true;
-    moreMenu.trigger.addEventListener('click', () => { history.textContent = '取关记录 (' + unfollowHistoryStore.count() + ')'; });
-    setHeaderActions(headerControl('ai-group'), exportMenu.el, moreMenu.el);
+    for (const key of ['import', 'unfollow-by-id']) el(key).hidden = true;
+    moreMenu.trigger.addEventListener('click', () => {
+      history.textContent = '取关记录 (' + unfollowHistoryStore.count() + ')';
+    });
+    listHeaderNodes = [headerControl('scan-activity'), exportMenu.el, moreMenu.el];
+    view.querySelector('[data-header-staging]')?.remove();
+    syncTopbarActionsForTab();
   }
+
+  renderGroupRail();
   renderFollows();
-  if (el('uid').value) void runFollowTask('读取关注列表', (controller, progress) => refreshFollows(controller, progress, false), true);
+  initialLoadTask = runFollowTask('读取关注列表', (controller, progress) => refreshFollows(controller, progress, false), true);
+
   const search = view.querySelector('[data-filter="includeKeyword"]');
   return {
-    focusSearch() { search.focus(); search.select(); return true; },
-    selectAll() { if (!visibleFollows().length) return false; el('select').click(); return true; },
-    clearSelection() { if (!checked.size && !onlySelected) return false; el('clear').click(); return true; },
+    onOpen(options) {
+      if (options?.tab) activateSubTab(options.tab);
+    },
+    focusSearch() {
+      if (activeSubTab !== 'list') return false;
+      search.focus();
+      search.select();
+      return true;
+    },
+    selectAll() {
+      if (activeSubTab !== 'list') return false;
+      const list = visibleFollows();
+      if (!list.length) return false;
+      list.forEach((user) => checked.add(String(user.mid)));
+      renderFollows();
+      return true;
+    },
+    clearSelection() {
+      if (activeSubTab !== 'list' || (!checked.size && !onlySelected)) return false;
+      el('clear').click();
+      return true;
+    },
   };
 }

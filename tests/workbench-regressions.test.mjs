@@ -4,7 +4,8 @@ import { safeParseJsonResponse, setRequestImplementation } from '../src/core/htt
 import { gmStore, UI_PREFS_KEY, uiPrefsStore } from '../src/core/storage.js';
 import { adaptiveCopyOrMove } from '../src/modules/fav-classifier.js';
 import { extractUidsFromImportText } from '../src/modules/follow.js';
-import { runWorkbenchTask } from '../src/ui/components.js';
+import { createSegmentedTabs, runWorkbenchTask } from '../src/ui/components.js';
+import { resolveWorkbenchTab, WORKBENCH_TAB_IDS } from '../src/ui/shell.js';
 
 test('接口返回 HTML 时提示风控或登录过期，正常 JSON 仍可解析', () => {
   assert.throws(() => safeParseJsonResponse({ status: 200, responseText: '<!DOCTYPE html>' }), /非 JSON 页面/);
@@ -67,4 +68,67 @@ test('任务锁保留禁用状态，仅锁定可交互子区，并阻止重复�
   assert.equal(preLocked.inert, true);
   assert.equal(primary.disabled, true);
   assert.equal(container.dataset.busy, undefined);
+});
+
+test('工作台一级导航仅保留 4 项，旧的 classifier 缓存回退至 favorites', () => {
+  assert.deepEqual(WORKBENCH_TAB_IDS, ['favorites', 'follow', 'fix', 'settings']);
+  assert.equal(resolveWorkbenchTab('classifier'), 'favorites');
+  assert.equal(resolveWorkbenchTab('follow'), 'follow');
+  assert.equal(resolveWorkbenchTab('unknown', 'fix'), 'fix');
+  assert.equal(resolveWorkbenchTab('unknown', 'classifier'), 'favorites');
+});
+
+test('Topbar 分段标签支持切换、静默同步与非法 ID 拦截', (t) => {
+  const documentBefore = globalThis.document;
+  const makeNode = (tag) => {
+    const attrs = new Map();
+    const classes = new Set();
+    const listeners = new Map();
+    return {
+      tagName: tag.toUpperCase(),
+      className: '',
+      dataset: {},
+      children: [],
+      textContent: '',
+      classList: {
+        toggle(name, force) {
+          if (force) classes.add(name);
+          else classes.delete(name);
+        },
+        contains(name) { return classes.has(name); },
+      },
+      setAttribute(k, v) { attrs.set(k, String(v)); },
+      getAttribute(k) { return attrs.get(k); },
+      appendChild(child) { this.children.push(child); return child; },
+      addEventListener(type, fn) { listeners.set(type, fn); },
+      click() { listeners.get('click')?.(); },
+    };
+  };
+  globalThis.document = { createElement: makeNode };
+  t.after(() => {
+    if (documentBefore === undefined) delete globalThis.document;
+    else globalThis.document = documentBefore;
+  });
+
+  const changes = [];
+  const tabs = createSegmentedTabs({
+    ariaLabel: '收藏子视图',
+    tabs: [
+      { id: 'list', label: '收藏列表' },
+      { id: 'ai', label: 'AI 分组' },
+      { id: 'zones', label: '按分区分类' },
+    ],
+    active: 'list',
+    onChange: (id) => changes.push(id),
+  });
+  assert.equal(tabs.getActive(), 'list');
+  assert.equal(tabs.el.children[0].getAttribute('aria-pressed'), 'true');
+  tabs.el.children[1].click();
+  assert.equal(tabs.getActive(), 'ai');
+  assert.deepEqual(changes, ['ai']);
+  assert.equal(tabs.setActive('zones', { silent: true }), true);
+  assert.equal(tabs.getActive(), 'zones');
+  assert.deepEqual(changes, ['ai']);
+  assert.equal(tabs.setActive('nonexistent'), false);
+  assert.equal(tabs.getActive(), 'zones');
 });

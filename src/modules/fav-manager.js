@@ -1,6 +1,6 @@
 import { formatDate, getCSRFToken, randomSleep } from '../core/utils.js';
-import { assignClassificationFields } from '../core/zones.js';
-import { favFixCache, settingsStore } from '../core/storage.js';
+import { assignClassificationFields, getZoneNameByTid } from '../core/zones.js';
+import { favFixCache, settingsStore, videoDetailCache } from '../core/storage.js';
 import { biliPostForm } from '../core/http.js';
 import {
   adaptiveCopyOrMove,
@@ -52,14 +52,32 @@ export async function deleteFolder(mediaIds) {
 }
 
 export function decorateFavVideos(videos, { folderId = '', folderTitle = '', useMainZone = true } = {}) {
-  assignClassificationFields(videos, useMainZone);
-  return videos.map((v) => {
+  const hydrated = videos.map((v) => {
     const avid = String(v?.id || v?.aid || '');
     const fixed = avid ? favFixCache.get(avid) : null;
     const invalid = isInvalidVideoItem(v);
     const hidden = isHiddenVideoItem(v);
+    let tid = Number(v?.tid || 0);
+    let tname = String(v?.tname || '').trim();
+    let zoneGranularity = v?._zoneGranularity || '';
+    if (!tname || tname === '未知分区') {
+      const detail = avid ? videoDetailCache.get(avid) : null;
+      if (detail?.tname && detail.tname !== '未知分区') {
+        tid = Number(detail.tid || tid || 0);
+        tname = detail.tname;
+        zoneGranularity = detail.isMainOnly ? 'main' : 'sub';
+      } else if (tid > 0) {
+        tname = getZoneNameByTid(tid);
+      } else if (fixed?.tid) {
+        tid = Number(fixed.tid);
+        tname = getZoneNameByTid(tid);
+      }
+    }
     return {
       ...v,
+      tid,
+      tname,
+      _zoneGranularity: zoneGranularity,
       _avid: avid,
       _sourceFid: String(folderId || v._sourceFid || ''),
       _folderTitle: folderTitle || v._folderTitle || '',
@@ -74,6 +92,8 @@ export function decorateFavVideos(videos, { folderId = '', folderTitle = '', use
           : (fixed?.author || v.upper?.name || '未知UP主'),
     };
   });
+  assignClassificationFields(hydrated, useMainZone);
+  return hydrated;
 }
 
 export function filterFavVideos(videos, filters = {}) {

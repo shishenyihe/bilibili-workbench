@@ -6,8 +6,14 @@ import { injectBsmStyles } from './styles.js';
 import { mountFollowView } from './views/follow-view.js';
 import { mountFavManagerView } from './views/fav-manager-view.js';
 import { mountFavFixView } from './views/fav-fix-view.js';
-import { mountClassifierView } from './views/classifier-view.js';
 import { mountSettingsView } from './views/settings-view.js';
+
+export const WORKBENCH_TAB_IDS = ['favorites', 'follow', 'fix', 'settings'];
+
+export function resolveWorkbenchTab(key, fallback = 'favorites') {
+  if (WORKBENCH_TAB_IDS.includes(key)) return key;
+  return WORKBENCH_TAB_IDS.includes(fallback) ? fallback : 'favorites';
+}
 
 export function resolveDefaultTabForRoute(pathname = typeof location !== 'undefined' ? location.pathname : '') {
   const path = String(pathname || '');
@@ -44,6 +50,7 @@ export function createWorkbench() {
           <header class="bsm-topbar">
             <div class="bsm-topbar-left">
               <h2 class="bsm-topbar-title" id="bsm-view-title"></h2>
+              <div class="bsm-topbar-tabs" data-topbar-tabs hidden></div>
               <div class="bsm-topbar-status" data-topbar-status></div>
             </div>
             <div class="bsm-topbar-right">
@@ -62,6 +69,7 @@ export function createWorkbench() {
   const backdrop = root.querySelector('.bsm-backdrop');
   const sidebar = root.querySelector('nav');
   const title = root.querySelector('h2');
+  const topbarTabs = root.querySelector('[data-topbar-tabs]');
   const topbarStatus = root.querySelector('[data-topbar-status]');
   const topbarActions = root.querySelector('[data-topbar-actions]');
   const content = root.querySelector('.bsm-view-container');
@@ -80,22 +88,26 @@ export function createWorkbench() {
     ['favorites', '收藏管理', 'star', mountFavManagerView],
     ['follow', '关注管理', 'users', mountFollowView],
     ['fix', '失效修复', 'wrench', mountFavFixView],
-    ['classifier', 'AI 与分区分类', 'sparkles', mountClassifierView],
     ['settings', '设置', 'settings', mountSettingsView],
   ];
   const panels = new Map();
   const panelHooks = new Map();
+  const headerTabNodes = new Map();
   const headerActionNodes = new Map();
   const headerStatusText = new Map();
-  let active = uiPrefsStore.get('lastTab', 'favorites');
-  if (!tabs.some(([id]) => id === active)) active = 'favorites';
+  let active = resolveWorkbenchTab(uiPrefsStore.get('lastTab', 'favorites'));
 
   function syncHeaderBusy() {
-    topbarActions.inert = Boolean(panels.get(active)?.dataset.busy);
+    const busy = Boolean(panels.get(active)?.dataset.busy);
+    topbarActions.inert = busy;
+    topbarTabs.inert = busy;
   }
   content.addEventListener('bsm-task-state', syncHeaderBusy);
 
   function syncTopbarForView(viewId) {
+    const tabNode = headerTabNodes.get(viewId) || null;
+    topbarTabs.replaceChildren(...(tabNode ? [tabNode] : []));
+    topbarTabs.hidden = !tabNode;
     topbarStatus.textContent = headerStatusText.get(viewId) || '';
     topbarStatus.hidden = !topbarStatus.textContent;
     const nodes = headerActionNodes.get(viewId) || [];
@@ -139,7 +151,13 @@ export function createWorkbench() {
       panel.className = 'bsm-workbench-view';
       content.append(panel);
       panels.set(resolvedKey, panel);
+      const setHeaderTabs = (node) => {
+        if (node) headerTabNodes.set(resolvedKey, node);
+        else headerTabNodes.delete(resolvedKey);
+        if (active === resolvedKey) syncTopbarForView(resolvedKey);
+      };
       const setHeaderActions = (...nodes) => {
+        closeOpenDropdowns();
         headerActionNodes.set(resolvedKey, nodes.filter(Boolean));
         if (active === resolvedKey) syncTopbarForView(resolvedKey);
       };
@@ -150,7 +168,7 @@ export function createWorkbench() {
           topbarStatus.hidden = !topbarStatus.textContent;
         }
       };
-      const hook = mount(panel, { getOwner, applyTheme, openView: open, setHeaderActions, setHeaderStatus });
+      const hook = mount(panel, { getOwner, applyTheme, openView: open, setHeaderTabs, setHeaderActions, setHeaderStatus });
       if (hook) panelHooks.set(resolvedKey, hook);
     }
     syncTopbarForView(resolvedKey);

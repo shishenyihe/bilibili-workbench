@@ -361,6 +361,17 @@ function createJsonLocalCache(lsKey) {
       store[String(id ?? '')] = data;
       save();
     },
+    setMany(entries) {
+      const store = load();
+      let changed = 0;
+      for (const [id, data] of entries) {
+        if (id == null || id === '') continue;
+        store[String(id)] = data;
+        changed++;
+      }
+      if (changed > 0) save();
+      return changed;
+    },
     del(id) {
       const store = load();
       delete store[String(id ?? '')];
