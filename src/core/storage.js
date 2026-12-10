@@ -78,6 +78,8 @@ export const DEFAULT_SETTINGS = {
   enableNativeInfiniteScroll: true,
   enableNativeFollowInfiniteScroll: true,
   enableNativeQuickUnfollow: true,
+  showVideoIpLocation: true,
+  showVideoBvid: true,
   nativeFavFixDelay: 2.0,
   batchOperationDelay: 0.5,
   fetchPageSize: 20,

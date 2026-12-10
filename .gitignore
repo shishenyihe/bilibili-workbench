@@ -10,6 +10,7 @@ coverage/
 .vscode/
 .DS_Store
 Thumbs.db
+dist/bilibili-space-manager.local.user.js
 
 # Account data exported by the userscript
 bilibili_*.csv

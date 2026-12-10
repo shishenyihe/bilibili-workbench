@@ -1,11 +1,14 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { BSM_VERSION } from './src/core/utils.js';
+import { getIpLocationMatches } from './src/modules/ip-location-routes.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SRC_DIR = path.join(__dirname, 'src');
 const DIST_DIR = path.join(__dirname, 'dist');
 const OUT_FILE = path.join(DIST_DIR, 'bilibili-space-manager.user.js');
+const DEV_FILE = path.join(DIST_DIR, 'bilibili-space-manager.local.user.js');
 
 const MODULE_ORDER = [
   'core/md5.js',
@@ -32,17 +35,26 @@ const MODULE_ORDER = [
   'ui/views/fav-fix-view.js',
   'ui/views/settings-view.js',
   'ui/shell.js',
+  'modules/ip-location-routes.js',
+  'modules/ip-location-comments.js',
+  'modules/ip-location.js',
+  'modules/video-bvid.js',
+  'ui/video-settings.js',
   'main.js',
 ];
 
-const USERSCRIPT_HEADER = `// ==UserScript==
-// @name         [Bilibili] 空间全能管理器 (关注管理 + 收藏管理 + 失效修复 + 智能分类)
+export function buildUserscriptHeader({ localUrl } = {}) {
+  const name = localUrl ? '本地开发自动同步版' : '关注管理 + 收藏管理 + 失效修复 + 智能分类';
+  const matches = getIpLocationMatches().map(pattern => `// @match        ${pattern}`).join('\n');
+  const requireLine = localUrl ? `// @require      ${localUrl}\n` : '';
+  return `// ==UserScript==
+// @name         [Bilibili] 空间全能管理器 (${name})
 // @namespace    bilibili-space-manager
-// @version      1.2.0
-// @description  整合关注管理器、全新收藏管理器、失效与隐藏视频修复、分区自动分类、AI分组导入导出及全收藏夹一键导出，零外部依赖，现代亮暗双主题全屏工作台
+// @version      ${BSM_VERSION}
+// @description  B 站关注与收藏管理、失效修复、智能分类、视频 BV 号与评论 IP 属地
 // @author       Bilibili Space Manager Contributors
 // @license      GPL-3.0-or-later
-// @match        *://space.bilibili.com/*
+${matches}
 // @connect      api.bilibili.com
 // @connect      api.vc.bilibili.com
 // @connect      biliplus.com
@@ -65,9 +77,10 @@ const USERSCRIPT_HEADER = `// ==UserScript==
 // @grant        GM_setValues
 // @grant        GM_deleteValues
 // @grant        unsafeWindow
-// @run-at       document-idle
-// ==/UserScript==
+// @run-at       document-start
+${requireLine}// ==/UserScript==
 `;
+}
 
 function stripModuleSyntax(code, relPath) {
   let out = code.replace(/\r\n/g, '\n');
@@ -92,7 +105,7 @@ export function buildBundle() {
     parts.push(stripModuleSyntax(raw, relPath));
   }
 
-  const bundle = `${USERSCRIPT_HEADER}
+  const bundle = `${buildUserscriptHeader()}
 ;(function () {
   'use strict';
 ${parts.join('\n')}
@@ -101,10 +114,12 @@ ${parts.join('\n')}
 
   fs.mkdirSync(DIST_DIR, { recursive: true });
   fs.writeFileSync(OUT_FILE, bundle, 'utf8');
-  return { outFile: OUT_FILE, size: Buffer.byteLength(bundle, 'utf8'), modules: MODULE_ORDER.length };
+  fs.writeFileSync(DEV_FILE, buildUserscriptHeader({ localUrl: pathToFileURL(OUT_FILE).href }), 'utf8');
+  return { outFile: OUT_FILE, devFile: DEV_FILE, size: Buffer.byteLength(bundle, 'utf8'), modules: MODULE_ORDER.length };
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const res = buildBundle();
   console.log(`[build] Generated ${res.outFile} (${res.modules} modules, ${(res.size / 1024).toFixed(1)} KB)`);
+  console.log(`[build] Generated local loader ${res.devFile}`);
 }

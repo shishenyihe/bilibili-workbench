@@ -1,8 +1,8 @@
 import { BSM_VERSION } from '../core/utils.js';
 import { getSelfMid } from '../core/wbi.js';
-import { settingsStore, uiPrefsStore } from '../core/storage.js';
+import { uiPrefsStore } from '../core/storage.js';
 import { ICONS } from './icons.js';
-import { injectBsmStyles } from './styles.js';
+import { bindBsmTheme, injectBsmStyles } from './styles.js';
 import { mountFollowView } from './views/follow-view.js';
 import { mountFavManagerView } from './views/fav-manager-view.js';
 import { mountFavFixView } from './views/fav-fix-view.js';
@@ -74,11 +74,7 @@ export function createWorkbench() {
   const topbarActions = root.querySelector('[data-topbar-actions]');
   const content = root.querySelector('.bsm-view-container');
   const closeButton = root.querySelector('[data-close]');
-  const colorScheme = matchMedia('(prefers-color-scheme: dark)');
-  const applyTheme = () => {
-    const theme = settingsStore.get('theme');
-    root.dataset.theme = theme === 'auto' ? (colorScheme.matches ? 'dark' : 'light') : theme;
-  };
+  const applyTheme = bindBsmTheme(root);
   const getOwner = async () => {
     const mid = await getSelfMid();
     if (!mid) throw new Error('无法读取登录用户，请登录 B 站后刷新页面');
@@ -252,7 +248,5 @@ export function createWorkbench() {
     }
   });
 
-  colorScheme.addEventListener('change', applyTheme);
-  applyTheme();
   return { open, close, syncBackToTopVisibility };
 }

@@ -21,17 +21,36 @@ import {
   startNativeQuickUnfollow,
   stopNativeQuickUnfollow,
 } from './modules/follow-quick-unfollow.js';
+import { startIpLocations } from './modules/ip-location.js';
+import { startVideoBvid } from './modules/video-bvid.js';
 import { createWorkbench } from './ui/shell.js';
+import { startVideoSettings } from './ui/video-settings.js';
 
-function watchSpaceRouteChanges(workbench) {
+const pageRouteListeners = new Set();
+
+function watchPageRouteChanges(onRouteChange) {
+  pageRouteListeners.add(onRouteChange);
+  if (pageRouteListeners.size > 1) return;
+
   let lastHref = location.href;
-  let wasFavlist = isFavlistPage();
-  let wasFollow = isFollowListPage();
-
-  const onRouteChange = () => {
+  const checkRoute = () => {
     const currentHref = location.href;
     if (currentHref === lastHref) return;
     lastHref = currentHref;
+    for (const listener of pageRouteListeners) listener();
+  };
+
+  const scheduleRouteCheck = () => setTimeout(checkRoute, 0);
+  window.navigation?.addEventListener('currententrychange', scheduleRouteCheck);
+  window.addEventListener('popstate', scheduleRouteCheck);
+  setInterval(checkRoute, 800);
+}
+
+function watchSpaceRouteChanges(workbench) {
+  let wasFavlist = isFavlistPage();
+  let wasFollow = isFollowListPage();
+
+  watchPageRouteChanges(() => {
     workbench?.syncBackToTopVisibility?.();
     const nowFavlist = isFavlistPage();
     if (nowFavlist && !wasFavlist) {
@@ -58,24 +77,7 @@ function watchSpaceRouteChanges(workbench) {
       notifyNativeQuickUnfollowContextChange();
     }
     wasFollow = nowFollow;
-  };
-
-  const targetHistory =
-    typeof unsafeWindow !== 'undefined' && unsafeWindow?.history ? unsafeWindow.history : history;
-  for (const method of ['pushState', 'replaceState']) {
-    const original = targetHistory[method];
-    if (typeof original === 'function' && !original._bsmWrapped) {
-      const wrapped = function (...args) {
-        const ret = original.apply(this, args);
-        setTimeout(onRouteChange, 0);
-        return ret;
-      };
-      wrapped._bsmWrapped = true;
-      targetHistory[method] = wrapped;
-    }
-  }
-  window.addEventListener('popstate', () => setTimeout(onRouteChange, 0));
-  setInterval(onRouteChange, 800);
+  });
 }
 
 function startSpaceManager() {
@@ -96,5 +98,23 @@ function startSpaceManager() {
   watchSpaceRouteChanges(workbench);
 }
 
-if (document.body) startSpaceManager();
-else document.addEventListener('DOMContentLoaded', startSpaceManager, { once: true });
+function startUserscript() {
+  if (location.hostname === 'space.bilibili.com') {
+    startSpaceManager();
+  } else if (location.hostname === 'www.bilibili.com') {
+    let refreshBvid;
+    const startVideo = () => {
+      refreshBvid = startVideoBvid(watchPageRouteChanges, () => settingsStore.get('showVideoBvid'));
+    };
+    startVideoSettings(watchPageRouteChanges, {
+      refreshIpLocations,
+      refreshBvid: () => refreshBvid?.(),
+    });
+    if (document.readyState === 'complete') startVideo();
+    else window.addEventListener('load', startVideo, { once: true });
+  }
+}
+
+const refreshIpLocations = startIpLocations(watchPageRouteChanges, () => settingsStore.get('showVideoIpLocation'));
+if (document.readyState === 'interactive' || document.readyState === 'complete') startUserscript();
+else document.addEventListener('DOMContentLoaded', startUserscript, { once: true });

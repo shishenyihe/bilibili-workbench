@@ -1,41 +1,11 @@
+import { settingsStore } from '../core/storage.js';
+
 export const BSM_STYLE_ID = 'bsm-global-styles';
 
-export const BSM_STYLES = `
+export const BSM_COMMON_STYLES = `
 .bsm-root [hidden] { display: none !important; }
 .bsm-root h2, .bsm-root h3 { margin: 0; }
-.bsm-wrap { flex-wrap: wrap; }
-.bsm-count-input { width: 85px; }
-.bsm-import-report { white-space: pre-line; color: var(--bsm-text-2); font-size: 12.5px; }
-.bsm-import-report:empty { display: none; }
 .bsm-root :focus-visible { outline: 2px solid var(--bsm-blue); outline-offset: 2px; }
-.bsm-scroll-list { max-height: 420px; overflow: auto; }
-.bsm-result-list { padding-left: 24px; }
-.bsm-root a { color: var(--bsm-text); }
-.bsm-root a:hover { color: var(--bsm-blue); }
-.bsm-root button { flex-shrink: 0; }
-.bsm-settings-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr)); gap: 8px 20px; }
-@media (max-width: 720px) {
-  .bsm-root .bsm-backdrop { padding: 0; }
-  .bsm-root .bsm-shell {
-    width: 100%;
-    height: 100dvh;
-    border-radius: 0;
-    grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
-  }
-  .bsm-root .bsm-sidebar { flex-direction: row; overflow-x: auto; padding: 8px; border-right: none; border-bottom: 1px solid var(--bsm-border); }
-  .bsm-root .bsm-brand, .bsm-root .bsm-sidebar-footer { display: none; }
-  .bsm-root .bsm-nav-item { width: auto; flex: none; white-space: nowrap; }
-  .bsm-root .bsm-topbar { height: auto; min-height: 52px; flex-wrap: wrap; padding: 7px 12px; gap: 4px; }
-  .bsm-root .bsm-topbar-right { margin-left: auto; }
-  .bsm-root .bsm-topbar-status { display: none; }
-  .bsm-root .bsm-view-toolbar { padding: 10px 12px; }
-  .bsm-root .bsm-view-body { padding: 12px; }
-  .bsm-root .bsm-view-dock { padding: 8px 12px; }
-  .bsm-root .bsm-user-row { grid-template-columns: 24px 42px minmax(0, 1fr); }
-  .bsm-root .bsm-user-row > span { grid-column: 3; }
-  .bsm-root .bsm-modal { max-width: 96vw; }
-  .bsm-root .bsm-drawer { width: min(460px, 100vw); }
-}
 
 .bsm-root {
   --bsm-pink: #FB7299;
@@ -110,6 +80,52 @@ export const BSM_STYLES = `
 .bsm-launcher:hover {
   transform: translateY(-2px);
   box-shadow: 0 12px 28px rgba(251, 114, 153, 0.45);
+}
+
+.bsm-switch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--bsm-surface-2);
+}
+`;
+
+export const BSM_STYLES = `
+${BSM_COMMON_STYLES}
+.bsm-wrap { flex-wrap: wrap; }
+.bsm-count-input { width: 85px; }
+.bsm-import-report { white-space: pre-line; color: var(--bsm-text-2); font-size: 12.5px; }
+.bsm-import-report:empty { display: none; }
+.bsm-scroll-list { max-height: 420px; overflow: auto; }
+.bsm-result-list { padding-left: 24px; }
+.bsm-root a { color: var(--bsm-text); }
+.bsm-root a:hover { color: var(--bsm-blue); }
+.bsm-root button { flex-shrink: 0; }
+.bsm-settings-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr)); gap: 8px 20px; }
+@media (max-width: 720px) {
+  .bsm-root .bsm-backdrop { padding: 0; }
+  .bsm-root .bsm-shell {
+    width: 100%;
+    height: 100dvh;
+    border-radius: 0;
+    grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
+  }
+  .bsm-root .bsm-sidebar { flex-direction: row; overflow-x: auto; padding: 8px; border-right: none; border-bottom: 1px solid var(--bsm-border); }
+  .bsm-root .bsm-brand, .bsm-root .bsm-sidebar-footer { display: none; }
+  .bsm-root .bsm-nav-item { width: auto; flex: none; white-space: nowrap; }
+  .bsm-root .bsm-topbar { height: auto; min-height: 52px; flex-wrap: wrap; padding: 7px 12px; gap: 4px; }
+  .bsm-root .bsm-topbar-right { margin-left: auto; }
+  .bsm-root .bsm-topbar-status { display: none; }
+  .bsm-root .bsm-view-toolbar { padding: 10px 12px; }
+  .bsm-root .bsm-view-body { padding: 12px; }
+  .bsm-root .bsm-view-dock { padding: 8px 12px; }
+  .bsm-root .bsm-user-row { grid-template-columns: 24px 42px minmax(0, 1fr); }
+  .bsm-root .bsm-user-row > span { grid-column: 3; }
+  .bsm-root .bsm-modal { max-width: 96vw; }
+  .bsm-root .bsm-drawer { width: min(460px, 100vw); }
 }
 
 /* Fullscreen modal backdrop & workbench */
@@ -1101,16 +1117,6 @@ export const BSM_STYLES = `
   font-weight: 600;
   color: var(--bsm-text-2);
 }
-.bsm-switch-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 10px 12px;
-  border-radius: 10px;
-  background: var(--bsm-surface-2);
-}
-
 /* Native Favlist Infinite Pager */
 .bsm-pager-divider {
   grid-column: 1 / -1;
@@ -2137,4 +2143,15 @@ export function injectBsmStyles() {
   style.id = BSM_STYLE_ID;
   style.textContent = BSM_STYLES;
   (document.head || document.documentElement).appendChild(style);
+}
+
+export function bindBsmTheme(root) {
+  const colorScheme = matchMedia('(prefers-color-scheme: dark)');
+  const applyTheme = () => {
+    const theme = settingsStore.get('theme');
+    root.dataset.theme = theme === 'auto' ? (colorScheme.matches ? 'dark' : 'light') : theme;
+  };
+  colorScheme.addEventListener('change', applyTheme);
+  applyTheme();
+  return applyTheme;
 }

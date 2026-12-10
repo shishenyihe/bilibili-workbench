@@ -1,11 +1,89 @@
 // ==UserScript==
 // @name         [Bilibili] 空间全能管理器 (关注管理 + 收藏管理 + 失效修复 + 智能分类)
 // @namespace    bilibili-space-manager
-// @version      1.2.0
-// @description  整合关注管理器、全新收藏管理器、失效与隐藏视频修复、分区自动分类、AI分组导入导出及全收藏夹一键导出，零外部依赖，现代亮暗双主题全屏工作台
+// @version      1.4.6
+// @description  B 站关注与收藏管理、失效修复、智能分类、视频 BV 号与评论 IP 属地
 // @author       Bilibili Space Manager Contributors
 // @license      GPL-3.0-or-later
+// @match        *://www.bilibili.com/video/*
+// @match        https://www.bilibili.com/zh-Hans/video/*
+// @match        https://www.bilibili.com/zh-Hant/video/*
+// @match        https://www.bilibili.com/en/video/*
+// @match        https://www.bilibili.com/ja/video/*
+// @match        https://www.bilibili.com/th/video/*
+// @match        https://www.bilibili.com/ar/video/*
+// @match        https://www.bilibili.com/pt/video/*
+// @match        https://www.bilibili.com/es/video/*
+// @match        https://www.bilibili.com/id/video/*
+// @match        https://www.bilibili.com/ms/video/*
+// @match        https://www.bilibili.com/ru/video/*
+// @match        https://www.bilibili.com/tr/video/*
+// @match        https://www.bilibili.com/vi/video/*
+// @match        https://www.bilibili.com/list/*
+// @match        https://www.bilibili.com/zh-Hans/list/*
+// @match        https://www.bilibili.com/zh-Hant/list/*
+// @match        https://www.bilibili.com/en/list/*
+// @match        https://www.bilibili.com/ja/list/*
+// @match        https://www.bilibili.com/th/list/*
+// @match        https://www.bilibili.com/ar/list/*
+// @match        https://www.bilibili.com/pt/list/*
+// @match        https://www.bilibili.com/es/list/*
+// @match        https://www.bilibili.com/id/list/*
+// @match        https://www.bilibili.com/ms/list/*
+// @match        https://www.bilibili.com/ru/list/*
+// @match        https://www.bilibili.com/tr/list/*
+// @match        https://www.bilibili.com/vi/list/*
+// @match        https://www.bilibili.com/bangumi/play/*
+// @match        https://www.bilibili.com/zh-Hans/bangumi/play/*
+// @match        https://www.bilibili.com/zh-Hant/bangumi/play/*
+// @match        https://www.bilibili.com/en/bangumi/play/*
+// @match        https://www.bilibili.com/ja/bangumi/play/*
+// @match        https://www.bilibili.com/th/bangumi/play/*
+// @match        https://www.bilibili.com/ar/bangumi/play/*
+// @match        https://www.bilibili.com/pt/bangumi/play/*
+// @match        https://www.bilibili.com/es/bangumi/play/*
+// @match        https://www.bilibili.com/id/bangumi/play/*
+// @match        https://www.bilibili.com/ms/bangumi/play/*
+// @match        https://www.bilibili.com/ru/bangumi/play/*
+// @match        https://www.bilibili.com/tr/bangumi/play/*
+// @match        https://www.bilibili.com/vi/bangumi/play/*
+// @match        https://www.bilibili.com/v/topic/detail*
+// @match        https://www.bilibili.com/zh-Hans/v/topic/detail*
+// @match        https://www.bilibili.com/zh-Hant/v/topic/detail*
+// @match        https://www.bilibili.com/en/v/topic/detail*
+// @match        https://www.bilibili.com/ja/v/topic/detail*
+// @match        https://www.bilibili.com/th/v/topic/detail*
+// @match        https://www.bilibili.com/ar/v/topic/detail*
+// @match        https://www.bilibili.com/pt/v/topic/detail*
+// @match        https://www.bilibili.com/es/v/topic/detail*
+// @match        https://www.bilibili.com/id/v/topic/detail*
+// @match        https://www.bilibili.com/ms/v/topic/detail*
+// @match        https://www.bilibili.com/ru/v/topic/detail*
+// @match        https://www.bilibili.com/tr/v/topic/detail*
+// @match        https://www.bilibili.com/vi/v/topic/detail*
+// @match        https://www.bilibili.com/cheese/play/*
+// @match        https://www.bilibili.com/festival/*
+// @match        https://www.bilibili.com/read/*
+// @match        https://www.bilibili.com/opus/*
+// @match        https://www.bilibili.com/blackboard/*
+// @match        https://www.bilibili.com/blackroom/ban/*
+// @match        https://manga.bilibili.com/detail/*
+// @match        https://manga.bilibili.com/zh-Hans/detail/*
+// @match        https://manga.bilibili.com/zh-Hant/detail/*
+// @match        https://manga.bilibili.com/en/detail/*
+// @match        https://manga.bilibili.com/ja/detail/*
+// @match        https://manga.bilibili.com/th/detail/*
+// @match        https://manga.bilibili.com/ar/detail/*
+// @match        https://manga.bilibili.com/pt/detail/*
+// @match        https://manga.bilibili.com/es/detail/*
+// @match        https://manga.bilibili.com/id/detail/*
+// @match        https://manga.bilibili.com/ms/detail/*
+// @match        https://manga.bilibili.com/ru/detail/*
+// @match        https://manga.bilibili.com/tr/detail/*
+// @match        https://manga.bilibili.com/vi/detail/*
+// @match        https://t.bilibili.com/*
 // @match        *://space.bilibili.com/*
+// @match        https://live.bilibili.com/*
 // @connect      api.bilibili.com
 // @connect      api.vc.bilibili.com
 // @connect      biliplus.com
@@ -28,7 +106,7 @@
 // @grant        GM_setValues
 // @grant        GM_deleteValues
 // @grant        unsafeWindow
-// @run-at       document-idle
+// @run-at       document-start
 // ==/UserScript==
 
 ;(function () {
@@ -114,7 +192,7 @@ function md5(input) {
 
   // ==================== core/utils.js ====================
 const BVID_PATTERN = /^BV[0-9A-Za-z]{10}$/;
-const BSM_VERSION = '1.2.0';
+const BSM_VERSION = '1.4.6';
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -534,6 +612,8 @@ const DEFAULT_SETTINGS = {
   enableNativeInfiniteScroll: true,
   enableNativeFollowInfiniteScroll: true,
   enableNativeQuickUnfollow: true,
+  showVideoIpLocation: true,
+  showVideoBvid: true,
   nativeFavFixDelay: 2.0,
   batchOperationDelay: 0.5,
   fetchPageSize: 20,
@@ -4700,42 +4780,10 @@ const ICONS = {
   // ==================== ui/styles.js ====================
 const BSM_STYLE_ID = 'bsm-global-styles';
 
-const BSM_STYLES = `
+const BSM_COMMON_STYLES = `
 .bsm-root [hidden] { display: none !important; }
 .bsm-root h2, .bsm-root h3 { margin: 0; }
-.bsm-wrap { flex-wrap: wrap; }
-.bsm-count-input { width: 85px; }
-.bsm-import-report { white-space: pre-line; color: var(--bsm-text-2); font-size: 12.5px; }
-.bsm-import-report:empty { display: none; }
 .bsm-root :focus-visible { outline: 2px solid var(--bsm-blue); outline-offset: 2px; }
-.bsm-scroll-list { max-height: 420px; overflow: auto; }
-.bsm-result-list { padding-left: 24px; }
-.bsm-root a { color: var(--bsm-text); }
-.bsm-root a:hover { color: var(--bsm-blue); }
-.bsm-root button { flex-shrink: 0; }
-.bsm-settings-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr)); gap: 8px 20px; }
-@media (max-width: 720px) {
-  .bsm-root .bsm-backdrop { padding: 0; }
-  .bsm-root .bsm-shell {
-    width: 100%;
-    height: 100dvh;
-    border-radius: 0;
-    grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
-  }
-  .bsm-root .bsm-sidebar { flex-direction: row; overflow-x: auto; padding: 8px; border-right: none; border-bottom: 1px solid var(--bsm-border); }
-  .bsm-root .bsm-brand, .bsm-root .bsm-sidebar-footer { display: none; }
-  .bsm-root .bsm-nav-item { width: auto; flex: none; white-space: nowrap; }
-  .bsm-root .bsm-topbar { height: auto; min-height: 52px; flex-wrap: wrap; padding: 7px 12px; gap: 4px; }
-  .bsm-root .bsm-topbar-right { margin-left: auto; }
-  .bsm-root .bsm-topbar-status { display: none; }
-  .bsm-root .bsm-view-toolbar { padding: 10px 12px; }
-  .bsm-root .bsm-view-body { padding: 12px; }
-  .bsm-root .bsm-view-dock { padding: 8px 12px; }
-  .bsm-root .bsm-user-row { grid-template-columns: 24px 42px minmax(0, 1fr); }
-  .bsm-root .bsm-user-row > span { grid-column: 3; }
-  .bsm-root .bsm-modal { max-width: 96vw; }
-  .bsm-root .bsm-drawer { width: min(460px, 100vw); }
-}
 
 .bsm-root {
   --bsm-pink: #FB7299;
@@ -4810,6 +4858,52 @@ const BSM_STYLES = `
 .bsm-launcher:hover {
   transform: translateY(-2px);
   box-shadow: 0 12px 28px rgba(251, 114, 153, 0.45);
+}
+
+.bsm-switch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--bsm-surface-2);
+}
+`;
+
+const BSM_STYLES = `
+${BSM_COMMON_STYLES}
+.bsm-wrap { flex-wrap: wrap; }
+.bsm-count-input { width: 85px; }
+.bsm-import-report { white-space: pre-line; color: var(--bsm-text-2); font-size: 12.5px; }
+.bsm-import-report:empty { display: none; }
+.bsm-scroll-list { max-height: 420px; overflow: auto; }
+.bsm-result-list { padding-left: 24px; }
+.bsm-root a { color: var(--bsm-text); }
+.bsm-root a:hover { color: var(--bsm-blue); }
+.bsm-root button { flex-shrink: 0; }
+.bsm-settings-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr)); gap: 8px 20px; }
+@media (max-width: 720px) {
+  .bsm-root .bsm-backdrop { padding: 0; }
+  .bsm-root .bsm-shell {
+    width: 100%;
+    height: 100dvh;
+    border-radius: 0;
+    grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
+  }
+  .bsm-root .bsm-sidebar { flex-direction: row; overflow-x: auto; padding: 8px; border-right: none; border-bottom: 1px solid var(--bsm-border); }
+  .bsm-root .bsm-brand, .bsm-root .bsm-sidebar-footer { display: none; }
+  .bsm-root .bsm-nav-item { width: auto; flex: none; white-space: nowrap; }
+  .bsm-root .bsm-topbar { height: auto; min-height: 52px; flex-wrap: wrap; padding: 7px 12px; gap: 4px; }
+  .bsm-root .bsm-topbar-right { margin-left: auto; }
+  .bsm-root .bsm-topbar-status { display: none; }
+  .bsm-root .bsm-view-toolbar { padding: 10px 12px; }
+  .bsm-root .bsm-view-body { padding: 12px; }
+  .bsm-root .bsm-view-dock { padding: 8px 12px; }
+  .bsm-root .bsm-user-row { grid-template-columns: 24px 42px minmax(0, 1fr); }
+  .bsm-root .bsm-user-row > span { grid-column: 3; }
+  .bsm-root .bsm-modal { max-width: 96vw; }
+  .bsm-root .bsm-drawer { width: min(460px, 100vw); }
 }
 
 /* Fullscreen modal backdrop & workbench */
@@ -5801,16 +5895,6 @@ const BSM_STYLES = `
   font-weight: 600;
   color: var(--bsm-text-2);
 }
-.bsm-switch-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 10px 12px;
-  border-radius: 10px;
-  background: var(--bsm-surface-2);
-}
-
 /* Native Favlist Infinite Pager */
 .bsm-pager-divider {
   grid-column: 1 / -1;
@@ -6837,6 +6921,17 @@ function injectBsmStyles() {
   style.id = BSM_STYLE_ID;
   style.textContent = BSM_STYLES;
   (document.head || document.documentElement).appendChild(style);
+}
+
+function bindBsmTheme(root) {
+  const colorScheme = matchMedia('(prefers-color-scheme: dark)');
+  const applyTheme = () => {
+    const theme = settingsStore.get('theme');
+    root.dataset.theme = theme === 'auto' ? (colorScheme.matches ? 'dark' : 'light') : theme;
+  };
+  colorScheme.addEventListener('change', applyTheme);
+  applyTheme();
+  return applyTheme;
 }
 
 
@@ -13672,11 +13767,7 @@ function createWorkbench() {
   const topbarActions = root.querySelector('[data-topbar-actions]');
   const content = root.querySelector('.bsm-view-container');
   const closeButton = root.querySelector('[data-close]');
-  const colorScheme = matchMedia('(prefers-color-scheme: dark)');
-  const applyTheme = () => {
-    const theme = settingsStore.get('theme');
-    root.dataset.theme = theme === 'auto' ? (colorScheme.matches ? 'dark' : 'light') : theme;
-  };
+  const applyTheme = bindBsmTheme(root);
   const getOwner = async () => {
     const mid = await getSelfMid();
     if (!mid) throw new Error('无法读取登录用户，请登录 B 站后刷新页面');
@@ -13850,22 +13941,668 @@ function createWorkbench() {
     }
   });
 
-  colorScheme.addEventListener('change', applyTheme);
-  applyTheme();
   return { open, close, syncBackToTopVisibility };
 }
 
 
-  // ==================== main.js ====================
-function watchSpaceRouteChanges(workbench) {
-  let lastHref = location.href;
-  let wasFavlist = isFavlistPage();
-  let wasFollow = isFollowListPage();
+  // ==================== modules/ip-location-routes.js ====================
+// Page coverage follows BiliReveal 2.4.0.
+const IP_LOCATION_LOCALES = ['zh-Hans', 'zh-Hant', 'en', 'ja', 'th', 'ar', 'pt', 'es', 'id', 'ms', 'ru', 'tr', 'vi'];
+const IP_LOCATION_ROUTES = [
+  { host: 'www.bilibili.com', prefix: '/video/', localized: true, video: true },
+  { host: 'www.bilibili.com', prefix: '/list/', localized: true },
+  { host: 'www.bilibili.com', prefix: '/bangumi/play/', localized: true },
+  { host: 'www.bilibili.com', prefix: '/v/topic/detail', localized: true },
+  { host: 'www.bilibili.com', prefix: '/cheese/play/' },
+  { host: 'www.bilibili.com', prefix: '/festival/' },
+  { host: 'www.bilibili.com', prefix: '/read/', article: true },
+  { host: 'www.bilibili.com', prefix: '/opus/', article: true },
+  { host: 'www.bilibili.com', prefix: '/blackboard/feed-topic.html', legacy: 'standard' },
+  { host: 'www.bilibili.com', prefix: '/blackboard/', legacy: 'compact', vue: true },
+  { host: 'www.bilibili.com', prefix: '/blackroom/ban/', legacy: 'compact' },
+  { host: 'manga.bilibili.com', prefix: '/detail/', localized: true },
+  { host: 't.bilibili.com', prefix: '/', legacy: 'standard' },
+  { host: 'space.bilibili.com', prefix: '/' },
+  { host: 'live.bilibili.com', prefix: '/' },
+];
 
-  const onRouteChange = () => {
+function getIpLocationRoute(host, pathname) {
+  const locale = pathname.split('/')[1];
+  const localPath = IP_LOCATION_LOCALES.includes(locale) ? pathname.slice(locale.length + 1) || '/' : pathname;
+  return IP_LOCATION_ROUTES.find(route =>
+    route.host === host && (route.localized ? localPath : pathname).startsWith(route.prefix)
+  );
+}
+
+function getIpLocationMatches() {
+  const patterns = IP_LOCATION_ROUTES.flatMap(({ host, prefix, localized, video }) => {
+    const scheme = host === 'space.bilibili.com' || video ? '*' : 'https';
+    const base = `${scheme}://${host}${prefix}*`;
+    const translations = localized
+      ? IP_LOCATION_LOCALES.map(locale => `https://${host}/${locale}${prefix}*`)
+      : [];
+    return [base, ...translations];
+  });
+  // The generic blackboard match already includes its legacy feed-topic page.
+  return patterns.filter(pattern => pattern !== 'https://www.bilibili.com/blackboard/feed-topic.html*');
+}
+
+function getBsmVideoPath(host, pathname) {
+  const route = getIpLocationRoute(host, pathname);
+  if (!route?.video) return '';
+  return pathname.slice(pathname.indexOf(route.prefix));
+}
+
+
+  // ==================== modules/ip-location-comments.js ====================
+/*!
+ * Adapted from BiliReveal 2.4.0 by MaxChang3.
+ * https://github.com/maxchang3/BiliReveal/tree/v2.4.0
+ *
+ * MIT License
+ * Copyright (c) 2023-present MaxChang3
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
+ */
+
+const IP_LOCATION_ATTRIBUTE = 'data-bsm-ip-location';
+const IP_LOCATION_LABEL = `[${IP_LOCATION_ATTRIBUTE}]`;
+const LIT_COMMENT_ACTIONS = 'bili-comment-action-buttons-renderer';
+const VUE_REPLY_ITEM = '.reply-item, .sub-reply-item';
+
+const patchedLegacyComments = new WeakMap();
+
+function getReplyLocation(reply) {
+  const value = reply?.reply_control?.location;
+  return typeof value === 'string' ? value.trim() : '';
+}
+
+function syncLocationLabel(root, anchorSelector, text, { prepend = false, article = false, inlineGap = false } = {}) {
+  const attribute = article ? 'data-bsm-article-location' : IP_LOCATION_ATTRIBUTE;
+  const ownLabel = root?.querySelector(`[${attribute}]`);
+  if (!text) {
+    ownLabel?.remove();
+    return;
+  }
+
+  const anchor = root?.querySelector(anchorSelector);
+  if (!anchor) return;
+  const label = ownLabel ?? root.ownerDocument.createElement('span');
+  if (!ownLabel) {
+    label.setAttribute(attribute, '');
+    label.style.setProperty('user-select', 'text', 'important');
+    if (inlineGap) label.style.marginInlineStart = '8px';
+  }
+  if (prepend ? anchor.firstChild !== label : anchor.nextSibling !== label) {
+    if (prepend) anchor.prepend(label);
+    else anchor.after(label);
+  }
+  if (label.textContent !== text) label.textContent = text;
+}
+
+function installLitCommentLocations(doc, isEnabled = () => true) {
+  const page = doc.defaultView;
+  const hiddenStyles = new WeakMap();
+  const update = (renderer, enabled) => {
+    const root = renderer.shadowRoot;
+    if (!root) return;
+    const hiddenStyle = hiddenStyles.get(root);
+    if (enabled) {
+      hiddenStyle?.remove();
+      hiddenStyles.delete(root);
+    } else {
+      if (!hiddenStyle?.isConnected) {
+        const style = doc.createElement('style');
+        style.textContent = '#location { display: none !important; }';
+        root.append(style);
+        hiddenStyles.set(root, style);
+      }
+      syncLocationLabel(root, '#pubdate', '');
+      return;
+    }
+    const nativeLabel = root.querySelector('#location');
+    if (nativeLabel && nativeLabel.style.getPropertyValue('user-select') !== 'text') {
+      nativeLabel.style.setProperty('user-select', 'text', 'important');
+    }
+    const text = nativeLabel ? '' : getReplyLocation(renderer.data);
+    syncLocationLabel(root, '#pubdate', text, { inlineGap: true });
+  };
+
+  const visit = (root, enabled) => {
+    for (const child of root.querySelectorAll('*')) {
+      if (child.localName === LIT_COMMENT_ACTIONS) update(child, enabled);
+      else if (child.localName.startsWith('bili-comment') && child.shadowRoot) visit(child.shadowRoot, enabled);
+    }
+  };
+
+  const scan = () => {
+    if (doc.readyState !== 'complete' || doc.hidden) return;
+    const enabled = isEnabled();
+    for (const comments of doc.querySelectorAll('bili-comments')) {
+      visit(comments, enabled);
+      if (comments.shadowRoot) visit(comments.shadowRoot, enabled);
+    }
+  };
+  const start = () => {
+    // Bilibili initializes these components itself. Scan their rendered trees only after load.
+    scan();
+    page.setInterval(scan, 1000);
+  };
+  if (doc.readyState === 'complete') start();
+  else page.addEventListener('load', start, { once: true });
+  return scan;
+}
+
+function patchLegacyCommentLocations(Comment, variant) {
+  const prototype = Comment?.prototype;
+  if (!prototype) return;
+  const previous = patchedLegacyComments.get(prototype);
+  if (previous) {
+    previous.variant = variant;
+    return;
+  }
+
+  const options = { variant };
+  patchedLegacyComments.set(prototype, options);
+  for (const method of ['_createListCon', '_createSubReplyItem']) {
+    const original = prototype[method];
+    if (typeof original !== 'function') continue;
+    prototype[method] = function (reply, ...args) {
+      const html = Reflect.apply(original, this, [reply, ...args]);
+      const text = getReplyLocation(reply);
+      if (!options.variant || typeof html !== 'string' || !text || html.includes(IP_LOCATION_ATTRIBUTE)) return html;
+      const locationLabel = `<span class="reply-location" ${IP_LOCATION_ATTRIBUTE} style="user-select:text!important">${escapeHTML(text)}</span>`;
+      if (options.variant === 'compact') {
+        return html.replace(/<span class="time">([^]*?)<\/span>/, (_match, time) =>
+          `<span class="time">${time}&nbsp;&nbsp;${locationLabel}</span>`
+        );
+      }
+      return html.replace(/<span class="reply-time">[^]*?<\/span>/, time => time + locationLabel);
+    };
+  }
+}
+
+function installLegacyCommentLocations(page, getVariant) {
+  const descriptor = Object.getOwnPropertyDescriptor(page, 'bbComment');
+  let current = page.bbComment;
+  patchLegacyCommentLocations(current, getVariant());
+  if (descriptor && (!descriptor.configurable || !descriptor.writable)) return;
+
+  Object.defineProperty(page, 'bbComment', {
+    configurable: true,
+    enumerable: descriptor?.enumerable ?? true,
+    get: () => current,
+    set(value) {
+      current = value;
+      patchLegacyCommentLocations(value, getVariant());
+    },
+  });
+}
+
+function renderVueReplyLocation(element, vnode) {
+  const isSubReply = element.matches('.sub-reply-item');
+  const reply = vnode?.props?.[isSubReply ? 'subReply' : 'reply'];
+  const info = isSubReply ? '.sub-reply-info' : '.reply-info';
+  const time = element.querySelector(`${info} > :first-child`);
+  if (!time) return;
+  const text = getReplyLocation(reply);
+  const current = time.querySelector(IP_LOCATION_LABEL);
+  if (!text) {
+    current?.remove();
+    return;
+  }
+  if (!current && time.textContent.includes(text)) return;
+  const label = current ?? element.ownerDocument.createElement('span');
+  if (!current) {
+    label.setAttribute(IP_LOCATION_ATTRIBUTE, '');
+    label.style.setProperty('user-select', 'text', 'important');
+    time.append(label);
+  }
+  const formatted = `\u00a0\u00a0${text}`;
+  if (label.textContent !== formatted) label.textContent = formatted;
+}
+
+function installVueCommentLocations(page, doc) {
+  const observedVnodes = new WeakSet();
+  const rowVnodes = new WeakMap();
+  const attach = (element, vnode) => {
+    if (element?.matches?.(VUE_REPLY_ITEM)) {
+      rowVnodes.set(element, vnode);
+      renderVueReplyLocation(element, vnode);
+    }
+  };
+
+  // The legacy event-page Vue build can omit its component reference from the DOM.
+  const PageProxy = page.Proxy;
+  if (typeof PageProxy === 'function') {
+    page.Proxy = new Proxy(PageProxy, {
+      construct(target, args, newTarget) {
+        const result = Reflect.construct(target, args, newTarget);
+        const vnode = args[0]?._?.vnode;
+        if (!vnode?.props || !('reply' in vnode.props || 'subReply' in vnode.props)) return result;
+        if (vnode.el) attach(vnode.el, vnode);
+        else if (!observedVnodes.has(vnode)) {
+          const descriptor = Object.getOwnPropertyDescriptor(vnode, 'el');
+          if (descriptor && (!descriptor.configurable || !descriptor.writable)) return result;
+          observedVnodes.add(vnode);
+          Object.defineProperty(vnode, 'el', {
+            configurable: true,
+            enumerable: descriptor?.enumerable ?? true,
+            set(element) {
+              Object.defineProperty(vnode, 'el', { ...descriptor, value: element, writable: true, configurable: true });
+              attach(element, vnode);
+            },
+          });
+        }
+        return result;
+      },
+    });
+  }
+
+  const render = (element) => {
+    const vnode = rowVnodes.get(element) ?? element.__vue__?.vnode ?? element.__vueParentComponent?.vnode;
+    renderVueReplyLocation(element, vnode);
+  };
+  const visit = (node) => {
+    if (!node.querySelectorAll) return;
+    const row = node.closest?.(VUE_REPLY_ITEM);
+    if (row) render(row);
+    for (const child of node.querySelectorAll(VUE_REPLY_ITEM)) render(child);
+  };
+  const observer = new MutationObserver(mutations => {
+    for (const mutation of mutations) {
+      for (const node of mutation.addedNodes) visit(node);
+    }
+  });
+  observer.observe(doc, { childList: true, subtree: true });
+  visit(doc);
+}
+
+
+  // ==================== modules/ip-location.js ====================
+function getLocationArticle(pathname, state) {
+  const cv = pathname.match(/^\/(?:read|opus)\/cv([0-9]+)\/?$/)?.[1];
+  if (cv) return { id: cv, selector: '.article-detail .publish-text', prepend: false };
+
+  const basic = state?.detail?.basic;
+  if (!pathname.startsWith('/opus/') || basic?.article_type !== 0) return null;
+  const id = String(basic.rid_str ?? '');
+  if (!/^[0-9]+$/.test(id)) return null;
+  return { id, selector: '.opus-module-author__pub', prepend: true };
+}
+
+function watchArticleLocation(page, doc, pathname, previousState, onArticleState) {
+  let article;
+  let label = '';
+  let disconnected = false;
+  let stateTimer;
+  let deadline;
+  const isCurrent = () => !disconnected && page.location.pathname === pathname;
+  const render = () => {
+    if (!isCurrent()) return;
+    if (label) {
+      syncLocationLabel(doc, article.selector, label, { prepend: article.prepend, article: true });
+      return;
+    }
+    if (article) return;
+    const state = page.__INITIAL_STATE__;
+    article = getLocationArticle(pathname, state !== previousState ? state : undefined);
+    if (article) {
+      onArticleState?.(state);
+      clearInterval(stateTimer);
+      clearTimeout(deadline);
+      const url = `https://api.bilibili.com/x/article/viewinfo?id=${article.id}`;
+      biliGet(url, { headers: { Referer: 'https://www.bilibili.com/' } }).then(response => {
+        if (!isCurrent()) return;
+        const text = response?.data?.location;
+        if (response?.code !== 0 || typeof text !== 'string' || !text.trim()) {
+          observer.disconnect();
+          return;
+        }
+        label = article.prepend ? `${text.trim()} ·\u00a0` : ` · ${text.trim()}`;
+        render();
+      }).catch(() => observer.disconnect());
+    }
+  };
+
+  const observer = new MutationObserver(render);
+  observer.observe(doc, { childList: true, subtree: true });
+  stateTimer = setInterval(render, 250);
+  deadline = setTimeout(() => {
+    clearInterval(stateTimer);
+    if (!article) observer.disconnect();
+  }, 15000);
+  render();
+  return () => {
+    disconnected = true;
+    clearInterval(stateTimer);
+    clearTimeout(deadline);
+    observer.disconnect();
+    syncLocationLabel(doc, '', '', { article: true });
+  };
+}
+
+function startIpLocations(watchRouteChanges, showVideoIpLocation = () => true) {
+  const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
+  const { hostname } = location;
+  const getRoute = () => getIpLocationRoute(hostname, location.pathname);
+  if (!getRoute()) return;
+
+  let legacyInstalled = false;
+  let vueInstalled = false;
+  let articlePath = '';
+  let articleState;
+  let stopArticle = () => {};
+
+  const install = (feature, start) => {
+    try {
+      start();
+    } catch (error) {
+      console.warn(`[BSM] IP 属地${feature}初始化失败`, error);
+    }
+  };
+
+  const update = () => {
+    const route = getRoute();
+    if (legacyInstalled) {
+      install('旧版评论', () => patchLegacyCommentLocations(page.bbComment, route?.legacy));
+    } else if (route?.legacy) {
+      legacyInstalled = true;
+      install('旧版评论', () => installLegacyCommentLocations(page, () => getRoute()?.legacy));
+    }
+    if (route?.vue && !vueInstalled) {
+      vueInstalled = true;
+      install('活动页评论', () => installVueCommentLocations(page, document));
+    }
+
+    const nextArticle = route?.article ? location.pathname : '';
+    if (nextArticle === articlePath) return;
+    const previousState = articlePath && articleState;
+    stopArticle();
+    articlePath = nextArticle;
+    if (nextArticle) {
+      install('专栏', () => {
+        stopArticle = watchArticleLocation(page, document, nextArticle, previousState, (state) => {
+          articleState = state;
+        });
+      });
+    }
+  };
+
+  let refreshComments;
+  install('评论', () => {
+    refreshComments = installLitCommentLocations(document, () => !getRoute()?.video || showVideoIpLocation());
+  });
+  update();
+  watchRouteChanges(() => {
+    update();
+    refreshComments?.();
+  });
+  return refreshComments;
+}
+
+
+  // ==================== modules/video-bvid.js ====================
+const VIDEO_TITLE_SELECTOR = '#viewbox_report .video-info-title, #viewbox_report h1, h1.video-title';
+const BV_TITLE_ATTRIBUTE = 'data-bsm-bvid-title';
+const BV_TITLE_ANCHOR = '--bsm-video-title';
+
+function getVideoRouteId() {
+  const videoPath = getBsmVideoPath(location.hostname, location.pathname);
+  const id = videoPath.match(/^\/video\/([^/]+)\/?$/)?.[1] ?? '';
+  return BVID_PATTERN.test(id) || /^av[0-9]+$/.test(id) ? id : '';
+}
+
+function findVideoTitleBlock() {
+  const title = document.querySelector(VIDEO_TITLE_SELECTOR);
+  if (!title) return null;
+  return title.closest('.video-info-title') ?? title;
+}
+
+function startVideoBvid(watchRouteChanges, isEnabled = () => true) {
+  const supportsAnchors = window.CSS?.supports('top', 'anchor(bottom)');
+  const row = document.createElement('div');
+  row.id = 'bsm-video-bvid';
+  Object.assign(row.style, {
+    position: 'absolute',
+    zIndex: '1',
+    fontSize: '13px',
+    lineHeight: '20px',
+    color: 'var(--text2, #61666d)',
+    userSelect: 'text',
+  });
+  const style = document.createElement('style');
+  style.textContent = `[${BV_TITLE_ATTRIBUTE}] {
+    margin-block-end: 24px;
+    anchor-name: ${BV_TITLE_ANCHOR};
+  }`;
+  document.head.append(style);
+  if (supportsAnchors) {
+    Object.assign(row.style, {
+      positionAnchor: BV_TITLE_ANCHOR,
+      left: 'anchor(left)',
+      top: 'calc(anchor(bottom) + 4px)',
+    });
+  }
+
+  let videoId = '';
+  let bvid = '';
+  let routeVersion = 0;
+  let mountedTitle = null;
+
+  const placeRow = () => {
+    if (!mountedTitle) return;
+    const { left, bottom } = mountedTitle.getBoundingClientRect();
+    const containingBlock = row.offsetParent;
+    let originX = -window.scrollX;
+    let originY = -window.scrollY;
+    if (containingBlock && (containingBlock !== document.body || window.getComputedStyle(containingBlock).position !== 'static')) {
+      const rect = containingBlock.getBoundingClientRect();
+      originX = rect.left + containingBlock.clientLeft - containingBlock.scrollLeft;
+      originY = rect.top + containingBlock.clientTop - containingBlock.scrollTop;
+    }
+    row.style.left = `${left - originX}px`;
+    row.style.top = `${bottom - originY + 4}px`;
+  };
+  const titleResize = supportsAnchors ? null : new ResizeObserver(placeRow);
+
+  const unmount = () => {
+    titleResize?.disconnect();
+    mountedTitle?.removeAttribute(BV_TITLE_ATTRIBUTE);
+    mountedTitle = null;
+    row.remove();
+  };
+
+  const render = () => {
+    if (!bvid || (row.isConnected && mountedTitle?.isConnected)) return;
+    if (getVideoRouteId() !== videoId) return;
+    const title = findVideoTitleBlock();
+    if (!title) {
+      unmount();
+      return;
+    }
+    unmount();
+    mountedTitle = title;
+    title.setAttribute(BV_TITLE_ATTRIBUTE, '');
+    row.textContent = bvid;
+    // Bilibili hydrates the server-rendered title tree. Keep our text outside that tree.
+    document.body.append(row);
+    if (titleResize) {
+      placeRow();
+      titleResize.observe(title);
+    }
+  };
+
+  const titleObserver = new MutationObserver(render);
+  const updateVideo = async () => {
+    const id = isEnabled() ? getVideoRouteId() : '';
+    if (id === videoId) return;
+    videoId = id;
+    const version = ++routeVersion;
+    bvid = '';
+    unmount();
+
+    if (!id) {
+      titleObserver.disconnect();
+      return;
+    }
+    titleObserver.observe(document.body, { childList: true, subtree: true });
+    if (BVID_PATTERN.test(id)) {
+      bvid = id;
+    } else {
+      try {
+        const detail = await getVideoInfo(id.slice(2));
+        if (version !== routeVersion || getVideoRouteId() !== id) return;
+        if (BVID_PATTERN.test(detail.bvid)) bvid = detail.bvid;
+      } catch {
+        return;
+      }
+    }
+    render();
+  };
+
+  if (titleResize) window.addEventListener('resize', placeRow);
+  watchRouteChanges(updateVideo);
+  updateVideo();
+  return updateVideo;
+}
+
+
+  // ==================== ui/video-settings.js ====================
+const VIDEO_SETTINGS_CSS = `
+  :host {
+    position: fixed;
+    right: max(22px, env(safe-area-inset-right));
+    bottom: max(28px, env(safe-area-inset-bottom));
+    z-index: 99900;
+  }
+  .bsm-video-ui .bsm-launcher {
+    position: static;
+    font-family: inherit;
+  }
+  .bsm-video-settings-panel {
+    position: absolute;
+    right: 0;
+    bottom: calc(100% + 12px);
+    display: grid;
+    gap: 8px;
+    width: min(248px, calc(100vw - 44px));
+    padding: 14px;
+    background: var(--bsm-surface);
+    border: 1px solid var(--bsm-border);
+    border-radius: 16px;
+    box-shadow: var(--bsm-shadow);
+  }
+  .bsm-video-settings-panel h2 { font-size: 14px; font-weight: 700; }
+  .bsm-video-settings-panel label, .bsm-video-settings-panel input { cursor: pointer; }
+  @media (prefers-reduced-motion: reduce) {
+    .bsm-video-ui .bsm-launcher { transition: none; }
+    .bsm-video-ui .bsm-launcher:hover { transform: none; }
+  }
+`;
+
+function startVideoSettings(watchRouteChanges, { refreshIpLocations, refreshBvid }) {
+  const host = document.createElement('div');
+  host.id = 'bsm-video-settings';
+  const root = host.attachShadow({ mode: 'open' });
+  root.innerHTML = `
+    <style>${BSM_COMMON_STYLES}${VIDEO_SETTINGS_CSS}</style>
+    <div class="bsm-root bsm-video-ui">
+      <button type="button" class="bsm-launcher" aria-expanded="false" aria-controls="video-display-settings">
+        ${ICONS.settings} 视频设置
+      </button>
+      <section class="bsm-video-settings-panel" id="video-display-settings" aria-labelledby="video-display-title" hidden>
+        <h2 id="video-display-title">视频显示</h2>
+        <label class="bsm-switch-row">显示评论 IP 属地 <input type="checkbox" name="showVideoIpLocation"></label>
+        <label class="bsm-switch-row">显示 BV 号 <input type="checkbox" name="showVideoBvid"></label>
+      </section>
+    </div>
+  `;
+  const applyTheme = bindBsmTheme(root.querySelector('.bsm-root'));
+  const button = root.querySelector('button');
+  const panel = root.querySelector('section');
+  const inputs = root.querySelectorAll('input');
+  const setOpen = (open) => {
+    panel.hidden = !open;
+    button.setAttribute('aria-expanded', String(open));
+    if (open) {
+      applyTheme();
+      const settings = settingsStore.getAll();
+      for (const input of inputs) input.checked = settings[input.name];
+    }
+  };
+
+  button.addEventListener('click', () => setOpen(panel.hidden));
+  root.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape' || panel.hidden) return;
+    event.stopPropagation();
+    setOpen(false);
+    button.focus();
+  });
+  document.addEventListener('click', (event) => {
+    if (!panel.hidden && !event.composedPath().includes(host)) setOpen(false);
+  });
+  panel.addEventListener('change', ({ target }) => {
+    settingsStore.set(target.name, target.checked);
+    if (target.name === 'showVideoIpLocation') refreshIpLocations?.();
+    else refreshBvid();
+  });
+
+  const syncRoute = () => {
+    if (getBsmVideoPath(location.hostname, location.pathname)) {
+      if (!host.isConnected) document.body.append(host);
+    } else {
+      setOpen(false);
+      host.remove();
+    }
+  };
+  watchRouteChanges(syncRoute);
+  syncRoute();
+}
+
+
+  // ==================== main.js ====================
+const pageRouteListeners = new Set();
+
+function watchPageRouteChanges(onRouteChange) {
+  pageRouteListeners.add(onRouteChange);
+  if (pageRouteListeners.size > 1) return;
+
+  let lastHref = location.href;
+  const checkRoute = () => {
     const currentHref = location.href;
     if (currentHref === lastHref) return;
     lastHref = currentHref;
+    for (const listener of pageRouteListeners) listener();
+  };
+
+  const scheduleRouteCheck = () => setTimeout(checkRoute, 0);
+  window.navigation?.addEventListener('currententrychange', scheduleRouteCheck);
+  window.addEventListener('popstate', scheduleRouteCheck);
+  setInterval(checkRoute, 800);
+}
+
+function watchSpaceRouteChanges(workbench) {
+  let wasFavlist = isFavlistPage();
+  let wasFollow = isFollowListPage();
+
+  watchPageRouteChanges(() => {
     workbench?.syncBackToTopVisibility?.();
     const nowFavlist = isFavlistPage();
     if (nowFavlist && !wasFavlist) {
@@ -13892,24 +14629,7 @@ function watchSpaceRouteChanges(workbench) {
       notifyNativeQuickUnfollowContextChange();
     }
     wasFollow = nowFollow;
-  };
-
-  const targetHistory =
-    typeof unsafeWindow !== 'undefined' && unsafeWindow?.history ? unsafeWindow.history : history;
-  for (const method of ['pushState', 'replaceState']) {
-    const original = targetHistory[method];
-    if (typeof original === 'function' && !original._bsmWrapped) {
-      const wrapped = function (...args) {
-        const ret = original.apply(this, args);
-        setTimeout(onRouteChange, 0);
-        return ret;
-      };
-      wrapped._bsmWrapped = true;
-      targetHistory[method] = wrapped;
-    }
-  }
-  window.addEventListener('popstate', () => setTimeout(onRouteChange, 0));
-  setInterval(onRouteChange, 800);
+  });
 }
 
 function startSpaceManager() {
@@ -13930,7 +14650,25 @@ function startSpaceManager() {
   watchSpaceRouteChanges(workbench);
 }
 
-if (document.body) startSpaceManager();
-else document.addEventListener('DOMContentLoaded', startSpaceManager, { once: true });
+function startUserscript() {
+  if (location.hostname === 'space.bilibili.com') {
+    startSpaceManager();
+  } else if (location.hostname === 'www.bilibili.com') {
+    let refreshBvid;
+    const startVideo = () => {
+      refreshBvid = startVideoBvid(watchPageRouteChanges, () => settingsStore.get('showVideoBvid'));
+    };
+    startVideoSettings(watchPageRouteChanges, {
+      refreshIpLocations,
+      refreshBvid: () => refreshBvid?.(),
+    });
+    if (document.readyState === 'complete') startVideo();
+    else window.addEventListener('load', startVideo, { once: true });
+  }
+}
+
+const refreshIpLocations = startIpLocations(watchPageRouteChanges, () => settingsStore.get('showVideoIpLocation'));
+if (document.readyState === 'interactive' || document.readyState === 'complete') startUserscript();
+else document.addEventListener('DOMContentLoaded', startUserscript, { once: true });
 
 })();

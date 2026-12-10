@@ -7,6 +7,9 @@
 1. 安装并启用 [Tampermonkey](https://www.tampermonkey.net/)。
 2. 在 GitHub 打开 [安装脚本](dist/bilibili-space-manager.user.js)，点击 **Raw**。如果没有弹出安装页，在 Tampermonkey 中新建脚本，粘贴完整内容并保存。
 3. 登录 B 站，刷新个人空间（`space.bilibili.com`），点击页面上的 **空间管理器** 按钮。也可以按 `Alt+M`，或从 Tampermonkey 菜单选择 **打开空间管理器**。
+4. 打开 B 站视频页，标题下方会显示当前视频的 BV 号。旧式 AV 地址通过 B 站视频详情接口查询对应的 BV 号。
+5. 在 B 站返回属地信息时，评论与楼中楼的时间旁会显示 IP 属地，部分专栏也会显示作者属地。页面覆盖参考 [BiliReveal 2.4.0](https://github.com/maxchang3/BiliReveal/tree/v2.4.0)。
+6. 视频页右下角的「视频设置」可以分别开关评论 IP 属地和 BV 号。两项默认开启，修改即时生效并自动保存。
 
 ## 功能
 
@@ -34,6 +37,8 @@ node --check dist/bilibili-space-manager.user.js
 ```
 
 源码在 `src/`，测试在 `tests/`。修改源码后重新运行构建，并随源码一起提交 `dist/bilibili-space-manager.user.js`，方便用户直接安装。
+
+使用本地自动同步版时，运行构建后将 `dist/bilibili-space-manager.local.user.js` 的完整内容替换到现有的本地开发脚本。它与安装包使用相同的页面匹配与启动时机，并通过本机文件路径加载构建包。
 
 反馈问题时，请附上浏览器版本、脚本管理器版本、脚本版本和复现步骤。请先从截图、日志或导出文件中移除 Cookie 和个人数据。
 
