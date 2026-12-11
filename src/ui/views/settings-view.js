@@ -4,10 +4,15 @@ import { startNativeFavPager, stopNativeFavPager } from '../../modules/fav-pager
 import { startNativeFollowPager, stopNativeFollowPager } from '../../modules/follow-pager.js';
 import { refreshQuickUnfollowBadge, startNativeQuickUnfollow, stopNativeQuickUnfollow } from '../../modules/follow-quick-unfollow.js';
 import { confirmDialog, runWorkbenchTask, showToast, workbenchButton } from '../components.js';
+import { mountSharedSettings } from './shared-settings-view.js';
 
-export function mountSettingsView(view, { applyTheme, setHeaderActions }) {
+export function mountSettingsView(view, { setHeaderActions }) {
   view.innerHTML = `
     <div class="bsm-view-body">
+      <section class="bsm-section">
+        <h3>通用设置</h3>
+        <div data-shared-settings></div>
+      </section>
       <div data-settings></div>
       <section class="bsm-section">
         <h3>缓存管理</h3>
@@ -15,13 +20,12 @@ export function mountSettingsView(view, { applyTheme, setHeaderActions }) {
       </section>
     </div>
     <div class="bsm-view-dock" data-setting-actions>
-      <button type="button" class="bsm-btn bsm-btn-primary" data-save>保存设置</button>
+      <button type="button" class="bsm-btn bsm-btn-primary" data-save>保存空间设置</button>
       <button type="button" class="bsm-btn" data-reset>恢复默认设置</button>
     </div>`;
   const settings = view.querySelector('[data-settings]');
   const privacy = [['公开', 0], ['私密', 1]];
   const sectionStart = new Map([
-    ['theme', '外观'],
     ['enableNativeFavFix', '原生页面增强'],
     ['batchOperationDelay', '批量操作与分区分类'],
     ['autoExtendUserInfo', '关注管理'],
@@ -29,7 +33,6 @@ export function mountSettingsView(view, { applyTheme, setHeaderActions }) {
   ]);
   let fields;
   for (const [label, key, type, spec] of [
-    ['主题', 'theme', 'select', [['跟随系统', 'auto'], ['浅色', 'light'], ['深色', 'dark']]],
     ['在原生收藏夹开启自动修复', 'enableNativeFavFix', 'checkbox'],
     ['在原生收藏夹开启下拉自动拼接下一页', 'enableNativeInfiniteScroll', 'checkbox'],
     ['在原生关注页开启下拉自动拼接下一页', 'enableNativeFollowInfiniteScroll', 'checkbox'],
@@ -86,7 +89,6 @@ export function mountSettingsView(view, { applyTheme, setHeaderActions }) {
   }
 
   function refreshSettingEffects() {
-    applyTheme();
     stopNativeFavFixer();
     stopNativeFavPager();
     stopNativeFollowPager();
@@ -108,13 +110,14 @@ export function mountSettingsView(view, { applyTheme, setHeaderActions }) {
     }
     settingsStore.patch(values);
     refreshSettingEffects();
-    showToast('已保存设置', 'success');
+    showToast('已保存空间设置', 'success');
   };
   view.querySelector('[data-reset]').onclick = () => runWorkbenchTask(view, async () => {
-    if (!await confirmDialog('恢复默认设置', '确定将工作台的各项设置恢复为默认值？')) return;
+    if (!await confirmDialog('恢复默认设置', '将主题、视频显示选项和空间管理设置恢复为默认值？')) return;
     settingsStore.reset();
     populateSettings();
     refreshSettingEffects();
+    showToast('已恢复默认设置', 'success');
   });
 
   function renderCacheControls() {
@@ -138,10 +141,12 @@ export function mountSettingsView(view, { applyTheme, setHeaderActions }) {
       cacheList.append(row);
     }
   }
+  const syncShared = mountSharedSettings(view.querySelector('[data-shared-settings]'));
   populateSettings();
   renderCacheControls();
   if (setHeaderActions) {
     setHeaderActions(view.querySelector('[data-reset]'), view.querySelector('[data-save]'));
     view.querySelector('[data-setting-actions]').remove();
   }
+  return { onOpen: () => syncShared() };
 }

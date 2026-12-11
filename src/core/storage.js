@@ -95,6 +95,30 @@ export const DEFAULT_SETTINGS = {
   defaultBackupPrivacy: 1, // 1 = 私密, 0 = 公开
 };
 
+const settingsChanges = new EventTarget();
+let watchesRemoteSettings = false;
+
+function writeSettings(previous, current) {
+  gmStore.set(SETTINGS_KEY, current);
+  settingsChanges.dispatchEvent(new CustomEvent('change', { detail: { previous, current } }));
+  return current;
+}
+
+export function watchSettingsChange(callback) {
+  const listener = event => callback(event.detail.current, event.detail.previous);
+  settingsChanges.addEventListener('change', listener);
+  if (!watchesRemoteSettings && typeof GM_addValueChangeListener === 'function') {
+    watchesRemoteSettings = true;
+    GM_addValueChangeListener(SETTINGS_KEY, (_key, oldValue, newValue, remote) => {
+      if (!remote) return;
+      settingsChanges.dispatchEvent(new CustomEvent('change', {
+        detail: { previous: { ...DEFAULT_SETTINGS, ...oldValue }, current: { ...DEFAULT_SETTINGS, ...newValue } },
+      }));
+    });
+  }
+  return () => settingsChanges.removeEventListener('change', listener);
+}
+
 export const settingsStore = {
   getAll() {
     const saved = gmStore.get(SETTINGS_KEY, {});
@@ -104,19 +128,14 @@ export const settingsStore = {
     return this.getAll()[key];
   },
   set(key, val) {
-    const current = this.getAll();
-    current[key] = val;
-    gmStore.set(SETTINGS_KEY, current);
-    return current;
+    return this.patch({ [key]: val });
   },
   patch(partial) {
-    const current = { ...this.getAll(), ...partial };
-    gmStore.set(SETTINGS_KEY, current);
-    return current;
+    const previous = this.getAll();
+    return writeSettings(previous, { ...previous, ...partial });
   },
   reset() {
-    gmStore.set(SETTINGS_KEY, { ...DEFAULT_SETTINGS });
-    return { ...DEFAULT_SETTINGS };
+    return writeSettings(this.getAll(), { ...DEFAULT_SETTINGS });
   },
 };
 

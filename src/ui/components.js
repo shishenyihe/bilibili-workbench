@@ -3,8 +3,45 @@ import { ICONS } from './icons.js';
 
 let toastContainer = null;
 
+export function floatingPanelActions(name) {
+  return `
+    <div class="bsm-panel-actions">
+      <button type="button" class="bsm-btn bsm-btn-ghost bsm-btn-sm" data-panel-settings
+        aria-label="设置" aria-pressed="false" title="设置">${ICONS.settings}<span>设置</span></button>
+      <button type="button" class="bsm-btn bsm-btn-ghost bsm-btn-sm" data-panel-close
+        aria-label="关闭${name}" title="关闭${name}">${ICONS.close}</button>
+    </div>`;
+}
+
+export function isEditableKeyboardTarget(target) {
+  return Boolean(target?.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target?.tagName));
+}
+
 function getRootContainer() {
   return document.getElementById('bsm-root') || document.body;
+}
+
+function bindDialogKeys(dialog, close) {
+  dialog.addEventListener('keydown', event => {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      close();
+      return;
+    }
+    if (event.key !== 'Tab') return;
+    const focusable = Array.from(dialog.querySelectorAll(
+      'button, input, select, textarea, a[href], summary, [tabindex], [contenteditable="true"]',
+    )).filter(element => element.tabIndex >= 0
+      && !element.matches(':disabled') && !element.closest('[inert]') && element.getClientRects().length);
+    const first = focusable[0];
+    const last = focusable.at(-1);
+    const from = document.activeElement;
+    if (!first || from === dialog || (event.shiftKey ? from === first : from === last)) {
+      event.preventDefault();
+      (event.shiftKey ? last : first)?.focus();
+    }
+  });
 }
 
 export function showToast(message, type = 'info', duration = 3200, options = null) {
@@ -83,6 +120,7 @@ export function openModal({ title, bodyHTML = '', bodyNode = null, buttons = [],
     header.className = 'bsm-modal-header';
     header.innerHTML = `<span>${escapeHTML(title)}</span>`;
     const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
     closeBtn.className = 'bsm-btn bsm-btn-ghost bsm-btn-sm';
     closeBtn.setAttribute('aria-label', '关闭对话框');
     closeBtn.innerHTML = ICONS.close;
@@ -97,6 +135,7 @@ export function openModal({ title, bodyHTML = '', bodyNode = null, buttons = [],
     footer.className = 'bsm-modal-footer';
 
     const close = (value = null) => {
+      if (!overlay.isConnected) return;
       overlay.remove();
       resolve(value);
       if (previousFocus?.isConnected) previousFocus.focus();
@@ -106,11 +145,7 @@ export function openModal({ title, bodyHTML = '', bodyNode = null, buttons = [],
     overlay.addEventListener('click', (e) => {
       if (e.target === overlay) close(null);
     });
-    modal.addEventListener('keydown', (event) => {
-      if (event.key !== 'Escape') return;
-      event.stopPropagation();
-      close(null);
-    });
+    bindDialogKeys(modal, close);
 
     for (const btnCfg of buttons) {
       const btn = document.createElement('button');
@@ -183,17 +218,8 @@ export function openDrawer({ title, bodyNode }) {
   body.style.flex = '1';
   if (bodyNode) body.appendChild(bodyNode);
 
-  let closed = false;
-  const onKeyDown = (event) => {
-    if (event.key !== 'Escape') return;
-    if (getRootContainer().querySelector('.bsm-modal-overlay')) return;
-    event.stopPropagation();
-    close();
-  };
   const close = () => {
-    if (closed) return;
-    closed = true;
-    window.removeEventListener('keydown', onKeyDown);
+    if (!overlay.isConnected) return;
     overlay.remove();
     if (previousFocus?.isConnected) previousFocus.focus();
   };
@@ -201,7 +227,7 @@ export function openDrawer({ title, bodyNode }) {
   overlay.addEventListener('click', (e) => {
     if (e.target === overlay) close();
   });
-  window.addEventListener('keydown', onKeyDown);
+  bindDialogKeys(drawer, close);
 
   drawer.appendChild(header);
   drawer.appendChild(body);
@@ -516,6 +542,8 @@ export function setWorkbenchOptions(select, options, placeholder = '请选择') 
 
 export async function runWorkbenchTask(container, task, { progress = null } = {}) {
   if (container.dataset.busy) return;
+  const doc = container.ownerDocument;
+  const previousFocus = doc?.activeElement;
   container.dataset.busy = 'true';
   container.classList.add('bsm-busy');
   container.dispatchEvent(new Event('bsm-task-state', { bubbles: true }));
@@ -536,5 +564,6 @@ export async function runWorkbenchTask(container, task, { progress = null } = {}
     container.classList.remove('bsm-busy');
     delete container.dataset.busy;
     container.dispatchEvent(new Event('bsm-task-state', { bubbles: true }));
+    if (doc && doc.activeElement === doc.body && previousFocus?.isConnected) previousFocus.focus();
   }
 }

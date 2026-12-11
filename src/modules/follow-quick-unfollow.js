@@ -9,6 +9,7 @@ import {
   RELATION_ACT,
 } from './follow.js';
 import { confirmDialog, openDrawer, showToast } from '../ui/components.js';
+import { ICONS } from '../ui/icons.js';
 
 let quPollTimer = null;
 let quMutationObserver = null;
@@ -286,7 +287,10 @@ export function refreshQuickUnfollowBadge() {
   }
 
   if (quFabEl && quFabEl.isConnected) {
-    quFabEl.textContent = `取关记录 (${count})`;
+    const label = `取关记录（${count}）`;
+    quFabEl.setAttribute('aria-label', label);
+    quFabEl.title = label;
+    if (!quFabEl.classList.contains('bsm-dock-action')) quFabEl.textContent = label;
     const enabled = settingsStore.get('enableNativeQuickUnfollow');
     quFabEl.hidden = !quIsFollowListPage() || (!enabled && count === 0);
   }
@@ -616,13 +620,14 @@ function quEnsureFab() {
     refreshQuickUnfollowBadge();
     return;
   }
-  const host = document.getElementById('bsm-root') || document.body;
+  const root = document.getElementById('bsm-root');
+  const rail = root?.querySelector('[data-bsm-dock-rail]');
   quFabEl = document.createElement('button');
   quFabEl.type = 'button';
-  quFabEl.className = 'bsm-unfollow-fab';
-  quFabEl.title = '查看取关记录并一键撤回';
+  quFabEl.className = rail ? 'bsm-unfollow-fab bsm-dock-action' : 'bsm-unfollow-fab';
+  if (rail) quFabEl.innerHTML = ICONS.history;
   quFabEl.onclick = () => void openUnfollowHistoryDrawer();
-  host.appendChild(quFabEl);
+  (rail || root || document.body).appendChild(quFabEl);
   refreshQuickUnfollowBadge();
 }
 

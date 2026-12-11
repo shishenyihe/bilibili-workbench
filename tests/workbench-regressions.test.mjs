@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { safeParseJsonResponse, setRequestImplementation } from '../src/core/http.js';
-import { gmStore, UI_PREFS_KEY, uiPrefsStore } from '../src/core/storage.js';
+import { gmStore, SETTINGS_KEY, UI_PREFS_KEY, settingsStore, uiPrefsStore, watchSettingsChange } from '../src/core/storage.js';
 import { adaptiveCopyOrMove } from '../src/modules/fav-classifier.js';
 import { extractUidsFromImportText } from '../src/modules/follow.js';
 import { createSegmentedTabs, runWorkbenchTask } from '../src/ui/components.js';
@@ -47,6 +47,25 @@ test('视图偏好支持默认值和局部更新', (t) => {
   assert.equal(uiPrefsStore.get('lastTab'), 'follow');
 });
 
+test('共享设置通知保存前后的值，沿用已有设置并在重置时恢复显示开关', (t) => {
+  gmStore.set(SETTINGS_KEY, { theme: 'dark', showVideoBvid: false });
+  const updates = [];
+  const unwatch = watchSettingsChange((current, previous) => updates.push({ current, previous }));
+  t.after(() => {
+    unwatch();
+    gmStore.del(SETTINGS_KEY);
+  });
+  settingsStore.set('showVideoIpLocation', false);
+  assert.equal(updates[0].previous.showVideoIpLocation, true);
+  assert.equal(updates[0].current.showVideoIpLocation, false);
+  assert.equal(updates[0].current.theme, 'dark');
+  assert.equal(settingsStore.get('showVideoBvid'), false);
+  settingsStore.reset();
+  assert.equal(updates[1].current.showVideoBvid, true);
+  assert.equal(updates[1].current.showVideoIpLocation, true);
+  assert.equal(updates[1].current.theme, 'auto');
+});
+
 test('任务锁保留禁用状态，仅锁定可交互子区，并阻止重复运行', async () => {
   const primary = { disabled: true };
   const section = { inert: false, children: [primary] };
@@ -70,8 +89,8 @@ test('任务锁保留禁用状态，仅锁定可交互子区，并阻止重复�
   assert.equal(container.dataset.busy, undefined);
 });
 
-test('工作台一级导航仅保留 4 项，旧的 classifier 缓存回退至 favorites', () => {
-  assert.deepEqual(WORKBENCH_TAB_IDS, ['favorites', 'follow', 'fix', 'settings']);
+test('工作台包含内容屏蔽入口，旧的 classifier 缓存回退至 favorites', () => {
+  assert.deepEqual(WORKBENCH_TAB_IDS, ['favorites', 'follow', 'fix', 'block', 'settings']);
   assert.equal(resolveWorkbenchTab('classifier'), 'favorites');
   assert.equal(resolveWorkbenchTab('follow'), 'follow');
   assert.equal(resolveWorkbenchTab('unknown', 'fix'), 'fix');

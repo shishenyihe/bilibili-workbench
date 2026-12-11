@@ -100,45 +100,58 @@ export async function retryOperation(fn, { retries = 3, minDelay = 300, maxDelay
   }
 }
 
-export function gmRequest(options) {
-  if (customRequestImpl) {
-    return new Promise((resolve, reject) => {
-      customRequestImpl({
-        ...options,
-        onload: (res) => resolve(res),
-        onerror: (err) => reject(err instanceof Error ? err : new Error('网络请求失败')),
-        ontimeout: () => reject(new Error('请求超时')),
-      });
-    });
-  }
-
-  const xhrFn =
+export function gmRequest({ signal, ...options }) {
+  const xhrFn = customRequestImpl || (
     typeof GM_xmlhttpRequest === 'function'
       ? GM_xmlhttpRequest
       : typeof GM !== 'undefined' && typeof GM.xmlHttpRequest === 'function'
-        ? GM.xmlHttpRequest
-        : null;
+        ? details => GM.xmlHttpRequest(details)
+        : null
+  );
 
   if (xhrFn) {
     return new Promise((resolve, reject) => {
-      xhrFn({
-        timeout: 15000,
-        ...options,
-        onload: (res) => resolve(res),
-        onerror: () => reject(new Error(`网络异常: ${options.url}`)),
-        ontimeout: () => reject(new Error(`请求超时: ${options.url}`)),
-      });
+      signal?.throwIfAborted();
+      let request;
+      const finish = (callback, value) => {
+        signal?.removeEventListener('abort', abort);
+        callback(value);
+      };
+      const abort = () => {
+        finish(reject, signal.reason);
+        request?.abort?.();
+      };
+      signal?.addEventListener('abort', abort, { once: true });
+      try {
+        request = xhrFn({
+          timeout: 15000,
+          ...options,
+          onload: res => finish(resolve, res),
+          onerror: err => finish(reject, err instanceof Error ? err : new Error('网络请求失败')),
+          ontimeout: () => finish(reject, new Error('请求超时')),
+          onabort: () => finish(reject, signal?.reason ?? new DOMException('已取消', 'AbortError')),
+        });
+        if (signal?.aborted) request?.abort?.();
+        if (typeof request?.catch === 'function') request.catch(error => finish(reject, error));
+      } catch (error) {
+        finish(reject, error);
+      }
     });
   }
 
-  // Fallback to standard fetch (e.g. for same-origin or tests)
+  // Fallback to standard fetch for same-origin requests and tests.
   return (async () => {
     const resp = await fetch(options.url, {
       method: options.method || 'GET',
       headers: options.headers || {},
       body: options.data || undefined,
-      credentials: 'include',
+      credentials: options.anonymous ? 'omit' : 'include',
+      redirect: options.redirect,
+      signal,
     });
+    if (options.responseType === 'arraybuffer') {
+      return { status: resp.status, response: await resp.arrayBuffer() };
+    }
     const text = await resp.text();
     let parsed = text;
     if (options.responseType === 'json') {
@@ -172,11 +185,12 @@ export function safeParseJsonResponse(res) {
   }
 }
 
-export async function biliGet(url, { timeout = 15000, headers = {} } = {}) {
+export async function biliGet(url, { timeout = 15000, headers = {}, signal } = {}) {
   const res = await gmRequest({
     method: 'GET',
     url,
     timeout,
+    signal,
     responseType: 'json',
     headers: {
       Referer: 'https://space.bilibili.com/',

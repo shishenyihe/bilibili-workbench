@@ -74,7 +74,7 @@ export function startIpLocations(watchRouteChanges, showVideoIpLocation = () => 
   const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
   const { hostname } = location;
   const getRoute = () => getIpLocationRoute(hostname, location.pathname);
-  if (!getRoute()) return;
+  if (!getRoute() && hostname !== 'www.bilibili.com') return;
 
   let legacyInstalled = false;
   let vueInstalled = false;
@@ -118,13 +118,16 @@ export function startIpLocations(watchRouteChanges, showVideoIpLocation = () => 
   };
 
   let refreshComments;
-  install('评论', () => {
-    refreshComments = installLitCommentLocations(document, () => !getRoute()?.video || showVideoIpLocation());
-  });
-  update();
-  watchRouteChanges(() => {
+  const sync = () => {
+    if (getRoute() && !refreshComments) {
+      install('评论', () => {
+        refreshComments = installLitCommentLocations(document, () => !getRoute()?.video || showVideoIpLocation());
+      });
+    }
     update();
     refreshComments?.();
-  });
-  return refreshComments;
+  };
+  sync();
+  watchRouteChanges(sync);
+  return () => refreshComments?.();
 }

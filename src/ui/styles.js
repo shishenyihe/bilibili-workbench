@@ -1,4 +1,4 @@
-import { settingsStore } from '../core/storage.js';
+import { settingsStore, watchSettingsChange } from '../core/storage.js';
 
 export const BSM_STYLE_ID = 'bsm-global-styles';
 
@@ -30,6 +30,7 @@ export const BSM_COMMON_STYLES = `
   --bsm-text-3: #9499A0;
   --bsm-shadow: 0 16px 48px rgba(0, 0, 0, 0.16);
   --bsm-card-shadow: 0 2px 8px rgba(0, 0, 0, 0.04);
+  --bsm-compact-panel-width: 410px;
 
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
   color: var(--bsm-text);
@@ -82,6 +83,89 @@ export const BSM_COMMON_STYLES = `
   box-shadow: 0 12px 28px rgba(251, 114, 153, 0.45);
 }
 
+.bsm-root .bsm-dock-launcher {
+  inset: auto;
+  touch-action: none;
+  font-family: inherit;
+  white-space: nowrap;
+  cursor: grab;
+  transition: background-color 0.15s ease, box-shadow 0.15s ease;
+}
+.bsm-root .bsm-dock-launcher:hover { transform: none; }
+.bsm-root .bsm-dock-launcher:active, .bsm-dock-grip:active { cursor: grabbing; }
+.bsm-dock-launcher svg { flex: none; }
+.bsm-root .bsm-dock-launcher:is([data-dock-side="left"], [data-dock-side="right"]) {
+  width: 26px;
+  height: 46px;
+  justify-content: center;
+  padding: 0;
+  gap: 0;
+  border: 1px solid var(--bsm-border);
+  background: var(--bsm-surface);
+  color: var(--bsm-text-2);
+  box-shadow: var(--bsm-card-shadow);
+}
+.bsm-root .bsm-dock-launcher[data-dock-side="left"] {
+  border-left: 0;
+  border-radius: 0 10px 10px 0;
+}
+.bsm-root .bsm-dock-launcher[data-dock-side="right"] {
+  border-right: 0;
+  border-radius: 10px 0 0 10px;
+}
+.bsm-dock-launcher:not([data-dock-side="free"]) .bsm-dock-label { display: none; }
+.bsm-dock-launcher:not([data-dock-side="free"]) svg { width: 15px; height: 15px; }
+.bsm-root .bsm-dock-launcher:hover:not([data-dock-side="free"]) { color: var(--bsm-blue); }
+.bsm-dock-rail {
+  position: fixed;
+  z-index: 99900;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+.bsm-dock-rail[data-dock-side="left"] { align-items: flex-start; }
+.bsm-dock-rail[data-dock-side="right"] { align-items: flex-end; }
+.bsm-dock-rail .bsm-dock-launcher { position: static; }
+.bsm-dock-rail .bsm-dock-action {
+  position: static;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 32px;
+  padding: 0;
+  border-radius: 8px;
+  line-height: 1;
+  box-shadow: var(--bsm-card-shadow);
+}
+.bsm-dock-rail[data-dock-side="left"] .bsm-dock-action { border-left: 0; border-radius: 0 8px 8px 0; }
+.bsm-dock-rail[data-dock-side="right"] .bsm-dock-action { border-right: 0; border-radius: 8px 0 0 8px; }
+.bsm-dock-rail .bsm-dock-action:hover { transform: none; }
+.bsm-dock-grip {
+  display: inline-grid;
+  place-items: center;
+  width: 26px;
+  min-height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--bsm-text-3);
+  cursor: grab;
+  touch-action: none;
+  flex: none;
+}
+.bsm-dock-grip::before {
+  content: "";
+  width: 10px;
+  height: 14px;
+  background: radial-gradient(circle, currentColor 1px, transparent 1.5px) 0 0 / 5px 4px;
+}
+.bsm-dock-grip:hover { background-color: var(--bsm-surface-2); color: var(--bsm-text); }
+@media (prefers-reduced-motion: reduce) {
+  .bsm-root .bsm-dock-launcher { transition: none; }
+}
+
 .bsm-switch-row {
   display: flex;
   align-items: center;
@@ -91,6 +175,19 @@ export const BSM_COMMON_STYLES = `
   border-radius: 10px;
   background: var(--bsm-surface-2);
 }
+.bsm-panel-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+}
+.bsm-root .bsm-panel-actions [aria-pressed="true"] {
+  color: var(--bsm-blue);
+  background: var(--bsm-blue-soft);
+}
+.bsm-shared-settings { display: grid; gap: 10px; }
+.bsm-shared-settings p { margin: 0; color: var(--bsm-text-2); font-size: 12px; }
+.bsm-shared-settings-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 `;
 
 export const BSM_STYLES = `
@@ -372,6 +469,39 @@ ${BSM_COMMON_STYLES}
   background: var(--bsm-pink-soft);
   color: var(--bsm-pink);
 }
+
+/* Content blocking */
+.bsm-content-block-body > section { min-width: 0; }
+.bsm-content-block-body .bsm-section { display: grid; gap: 10px; }
+.bsm-content-block-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.bsm-content-block-actions input[type="search"] { flex: 1 1 170px; }
+.bsm-content-block-body :is(select, textarea) { max-width: 100%; }
+.bsm-content-block-body textarea { display: block; width: 100%; margin-top: 5px; }
+.bsm-content-block-body .bsm-form-grid select { display: block; margin-top: 5px; }
+.bsm-content-block-status { margin: 0; color: var(--bsm-text-2); font-size: 12px; overflow-wrap: anywhere; }
+.bsm-content-block-status:empty { display: none; }
+.bsm-content-block-list { display: grid; min-width: 0; }
+.bsm-content-block-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 8px 0;
+  border-top: 1px solid var(--bsm-border);
+}
+.bsm-content-block-row span { flex: 1 1 auto; overflow-wrap: anywhere; min-width: 0; }
+.bsm-content-block-row small { color: var(--bsm-text-2); text-align: right; flex: 0 1 auto; }
+.bsm-content-block-row input { flex: none; }
+.bsm-content-block-limits { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 218px), 1fr)); gap: 8px; }
+.bsm-content-block-limits fieldset {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  border: 1px solid var(--bsm-border);
+  border-radius: 8px;
+}
+.bsm-content-block-limits input { display: block; margin-top: 4px; width: 100%; min-width: 0; }
+.bsm-content-block-switches .bsm-switch-row { justify-content: space-between; }
 
 /* Flush section inside scrollable body (replaces floating stacked cards) */
 .bsm-section {
@@ -1020,6 +1150,7 @@ ${BSM_COMMON_STYLES}
   padding: 12px 18px;
   border-top: 1px solid var(--bsm-border);
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   gap: 8px;
 }
@@ -2134,6 +2265,33 @@ ${BSM_COMMON_STYLES}
     grid-template-columns: 1fr;
   }
 }
+.bsm-root .bsm-floating-workbench {
+  position: absolute;
+  width: min(780px, calc(100% - 16px));
+  height: min(650px, calc(100% - 16px));
+  border-radius: 16px;
+}
+.bsm-root .bsm-floating-space {
+  width: min(1200px, 88%, calc(100% - 16px));
+  height: min(820px, 86%, calc(100% - 16px));
+}
+.bsm-root .bsm-floating-block { grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
+.bsm-root .bsm-floating-block[data-view="settings"] {
+  width: min(var(--bsm-compact-panel-width), calc(100% - 16px));
+  height: auto;
+  max-height: calc(100% - 16px);
+}
+@media (max-width: 720px) {
+  .bsm-root .bsm-floating-space { width: calc(100% - 16px); }
+}
+.bsm-root .bsm-floating-backdrop {
+  background: transparent;
+  backdrop-filter: none;
+  pointer-events: none;
+  visibility: hidden;
+}
+.bsm-root .bsm-floating-backdrop.open { visibility: visible; }
+.bsm-floating-backdrop.open > .bsm-floating-workbench { pointer-events: auto; }
 `;
 
 export function injectBsmStyles() {
@@ -2152,6 +2310,9 @@ export function bindBsmTheme(root) {
     root.dataset.theme = theme === 'auto' ? (colorScheme.matches ? 'dark' : 'light') : theme;
   };
   colorScheme.addEventListener('change', applyTheme);
+  watchSettingsChange((current, previous) => {
+    if (current.theme !== previous.theme) applyTheme();
+  });
   applyTheme();
   return applyTheme;
 }

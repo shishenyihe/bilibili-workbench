@@ -1,7 +1,7 @@
 {
   "name": "bilibili-space-manager",
-  "version": "1.4.6",
-  "description": "Bilibili 空间全能管理器：关注管理、收藏管理、失效/隐藏修复、分区自动分类与 AI 分组导入导出",
+  "version": "1.6.2",
+  "description": "Bilibili 空间全能管理器：关注管理、收藏管理、失效/隐藏修复、分区自动分类、AI 分组导入导出与视频下载",
   "type": "module",
   "private": true,
   "scripts": {

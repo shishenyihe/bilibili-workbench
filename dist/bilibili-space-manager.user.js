@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         [Bilibili] 空间全能管理器 (关注管理 + 收藏管理 + 失效修复 + 智能分类)
 // @namespace    bilibili-space-manager
-// @version      1.4.6
-// @description  B 站关注与收藏管理、失效修复、智能分类、视频 BV 号与评论 IP 属地
+// @version      1.6.2
+// @description  B 站关注与收藏管理、失效修复、智能分类、视频下载、内容屏蔽、BV 号与评论 IP 属地
 // @author       Bilibili Space Manager Contributors
 // @license      GPL-3.0-or-later
 // @match        *://www.bilibili.com/video/*
@@ -84,8 +84,26 @@
 // @match        https://t.bilibili.com/*
 // @match        *://space.bilibili.com/*
 // @match        https://live.bilibili.com/*
+// @match        *://www.bilibili.com/*
+// @match        *://search.bilibili.com/*
+// @match        *://t.bilibili.com/*
+// @match        *://live.bilibili.com/*
+// @match        *://message.bilibili.com/*
+// @exclude      *://message.bilibili.com/pages/nav/header_sync*
+// @exclude      *://message.bilibili.com/pages/nav/index_new_pc_sync*
+// @exclude      *://live.bilibili.com/blackboard/dropdown-menu.html*
+// @exclude      *://live.bilibili.com/p/html/live-web-mng/*
+// @exclude      *://www.bilibili.com/correspond/*
 // @connect      api.bilibili.com
 // @connect      api.vc.bilibili.com
+// @connect      bilivideo.com
+// @connect      bilivideo.cn
+// @connect      hdslb.com
+// @connect      www.bilibili.com
+// @connect      localhost
+// @connect      127.0.0.1
+// @connect      [::1]
+// @connect      cdn.jsdelivr.net
 // @connect      biliplus.com
 // @connect      www.biliplus.com
 // @connect      jijidown.com
@@ -97,6 +115,7 @@
 // @grant        GM_setClipboard
 // @grant        GM_openInTab
 // @grant        GM_notification
+// @grant        GM_addValueChangeListener
 // @grant        GM_getValue
 // @grant        GM_setValue
 // @grant        GM_deleteValue
@@ -192,7 +211,7 @@ function md5(input) {
 
   // ==================== core/utils.js ====================
 const BVID_PATTERN = /^BV[0-9A-Za-z]{10}$/;
-const BSM_VERSION = '1.4.6';
+const BSM_VERSION = '1.6.2';
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -629,6 +648,30 @@ const DEFAULT_SETTINGS = {
   defaultBackupPrivacy: 1, // 1 = 私密, 0 = 公开
 };
 
+const settingsChanges = new EventTarget();
+let watchesRemoteSettings = false;
+
+function writeSettings(previous, current) {
+  gmStore.set(SETTINGS_KEY, current);
+  settingsChanges.dispatchEvent(new CustomEvent('change', { detail: { previous, current } }));
+  return current;
+}
+
+function watchSettingsChange(callback) {
+  const listener = event => callback(event.detail.current, event.detail.previous);
+  settingsChanges.addEventListener('change', listener);
+  if (!watchesRemoteSettings && typeof GM_addValueChangeListener === 'function') {
+    watchesRemoteSettings = true;
+    GM_addValueChangeListener(SETTINGS_KEY, (_key, oldValue, newValue, remote) => {
+      if (!remote) return;
+      settingsChanges.dispatchEvent(new CustomEvent('change', {
+        detail: { previous: { ...DEFAULT_SETTINGS, ...oldValue }, current: { ...DEFAULT_SETTINGS, ...newValue } },
+      }));
+    });
+  }
+  return () => settingsChanges.removeEventListener('change', listener);
+}
+
 const settingsStore = {
   getAll() {
     const saved = gmStore.get(SETTINGS_KEY, {});
@@ -638,19 +681,14 @@ const settingsStore = {
     return this.getAll()[key];
   },
   set(key, val) {
-    const current = this.getAll();
-    current[key] = val;
-    gmStore.set(SETTINGS_KEY, current);
-    return current;
+    return this.patch({ [key]: val });
   },
   patch(partial) {
-    const current = { ...this.getAll(), ...partial };
-    gmStore.set(SETTINGS_KEY, current);
-    return current;
+    const previous = this.getAll();
+    return writeSettings(previous, { ...previous, ...partial });
   },
   reset() {
-    gmStore.set(SETTINGS_KEY, { ...DEFAULT_SETTINGS });
-    return { ...DEFAULT_SETTINGS };
+    return writeSettings(this.getAll(), { ...DEFAULT_SETTINGS });
   },
 };
 
@@ -1164,45 +1202,58 @@ async function retryOperation(fn, { retries = 3, minDelay = 300, maxDelay = 1200
   }
 }
 
-function gmRequest(options) {
-  if (customRequestImpl) {
-    return new Promise((resolve, reject) => {
-      customRequestImpl({
-        ...options,
-        onload: (res) => resolve(res),
-        onerror: (err) => reject(err instanceof Error ? err : new Error('网络请求失败')),
-        ontimeout: () => reject(new Error('请求超时')),
-      });
-    });
-  }
-
-  const xhrFn =
+function gmRequest({ signal, ...options }) {
+  const xhrFn = customRequestImpl || (
     typeof GM_xmlhttpRequest === 'function'
       ? GM_xmlhttpRequest
       : typeof GM !== 'undefined' && typeof GM.xmlHttpRequest === 'function'
-        ? GM.xmlHttpRequest
-        : null;
+        ? details => GM.xmlHttpRequest(details)
+        : null
+  );
 
   if (xhrFn) {
     return new Promise((resolve, reject) => {
-      xhrFn({
-        timeout: 15000,
-        ...options,
-        onload: (res) => resolve(res),
-        onerror: () => reject(new Error(`网络异常: ${options.url}`)),
-        ontimeout: () => reject(new Error(`请求超时: ${options.url}`)),
-      });
+      signal?.throwIfAborted();
+      let request;
+      const finish = (callback, value) => {
+        signal?.removeEventListener('abort', abort);
+        callback(value);
+      };
+      const abort = () => {
+        finish(reject, signal.reason);
+        request?.abort?.();
+      };
+      signal?.addEventListener('abort', abort, { once: true });
+      try {
+        request = xhrFn({
+          timeout: 15000,
+          ...options,
+          onload: res => finish(resolve, res),
+          onerror: err => finish(reject, err instanceof Error ? err : new Error('网络请求失败')),
+          ontimeout: () => finish(reject, new Error('请求超时')),
+          onabort: () => finish(reject, signal?.reason ?? new DOMException('已取消', 'AbortError')),
+        });
+        if (signal?.aborted) request?.abort?.();
+        if (typeof request?.catch === 'function') request.catch(error => finish(reject, error));
+      } catch (error) {
+        finish(reject, error);
+      }
     });
   }
 
-  // Fallback to standard fetch (e.g. for same-origin or tests)
+  // Fallback to standard fetch for same-origin requests and tests.
   return (async () => {
     const resp = await fetch(options.url, {
       method: options.method || 'GET',
       headers: options.headers || {},
       body: options.data || undefined,
-      credentials: 'include',
+      credentials: options.anonymous ? 'omit' : 'include',
+      redirect: options.redirect,
+      signal,
     });
+    if (options.responseType === 'arraybuffer') {
+      return { status: resp.status, response: await resp.arrayBuffer() };
+    }
     const text = await resp.text();
     let parsed = text;
     if (options.responseType === 'json') {
@@ -1236,11 +1287,12 @@ function safeParseJsonResponse(res) {
   }
 }
 
-async function biliGet(url, { timeout = 15000, headers = {} } = {}) {
+async function biliGet(url, { timeout = 15000, headers = {}, signal } = {}) {
   const res = await gmRequest({
     method: 'GET',
     url,
     timeout,
+    signal,
     responseType: 'json',
     headers: {
       Referer: 'https://space.bilibili.com/',
@@ -4751,6 +4803,7 @@ async function applyFollowGroupingPlan(
 
   // ==================== ui/icons.js ====================
 const ICONS = {
+  history: `<svg aria-hidden="true" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 1 2.6 6.4M3 5v7h7m2-4v5l3 2"/></svg>`,
   logo: `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="18" height="14" rx="3"/><path d="M8 3l3 3m5-3l-3 3"/><circle cx="9" cy="13" r="1.2" fill="currentColor"/><circle cx="15" cy="13" r="1.2" fill="currentColor"/></svg>`,
   users: `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>`,
   star: `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>`,
@@ -4808,6 +4861,7 @@ const BSM_COMMON_STYLES = `
   --bsm-text-3: #9499A0;
   --bsm-shadow: 0 16px 48px rgba(0, 0, 0, 0.16);
   --bsm-card-shadow: 0 2px 8px rgba(0, 0, 0, 0.04);
+  --bsm-compact-panel-width: 410px;
 
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
   color: var(--bsm-text);
@@ -4860,6 +4914,89 @@ const BSM_COMMON_STYLES = `
   box-shadow: 0 12px 28px rgba(251, 114, 153, 0.45);
 }
 
+.bsm-root .bsm-dock-launcher {
+  inset: auto;
+  touch-action: none;
+  font-family: inherit;
+  white-space: nowrap;
+  cursor: grab;
+  transition: background-color 0.15s ease, box-shadow 0.15s ease;
+}
+.bsm-root .bsm-dock-launcher:hover { transform: none; }
+.bsm-root .bsm-dock-launcher:active, .bsm-dock-grip:active { cursor: grabbing; }
+.bsm-dock-launcher svg { flex: none; }
+.bsm-root .bsm-dock-launcher:is([data-dock-side="left"], [data-dock-side="right"]) {
+  width: 26px;
+  height: 46px;
+  justify-content: center;
+  padding: 0;
+  gap: 0;
+  border: 1px solid var(--bsm-border);
+  background: var(--bsm-surface);
+  color: var(--bsm-text-2);
+  box-shadow: var(--bsm-card-shadow);
+}
+.bsm-root .bsm-dock-launcher[data-dock-side="left"] {
+  border-left: 0;
+  border-radius: 0 10px 10px 0;
+}
+.bsm-root .bsm-dock-launcher[data-dock-side="right"] {
+  border-right: 0;
+  border-radius: 10px 0 0 10px;
+}
+.bsm-dock-launcher:not([data-dock-side="free"]) .bsm-dock-label { display: none; }
+.bsm-dock-launcher:not([data-dock-side="free"]) svg { width: 15px; height: 15px; }
+.bsm-root .bsm-dock-launcher:hover:not([data-dock-side="free"]) { color: var(--bsm-blue); }
+.bsm-dock-rail {
+  position: fixed;
+  z-index: 99900;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+.bsm-dock-rail[data-dock-side="left"] { align-items: flex-start; }
+.bsm-dock-rail[data-dock-side="right"] { align-items: flex-end; }
+.bsm-dock-rail .bsm-dock-launcher { position: static; }
+.bsm-dock-rail .bsm-dock-action {
+  position: static;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 32px;
+  padding: 0;
+  border-radius: 8px;
+  line-height: 1;
+  box-shadow: var(--bsm-card-shadow);
+}
+.bsm-dock-rail[data-dock-side="left"] .bsm-dock-action { border-left: 0; border-radius: 0 8px 8px 0; }
+.bsm-dock-rail[data-dock-side="right"] .bsm-dock-action { border-right: 0; border-radius: 8px 0 0 8px; }
+.bsm-dock-rail .bsm-dock-action:hover { transform: none; }
+.bsm-dock-grip {
+  display: inline-grid;
+  place-items: center;
+  width: 26px;
+  min-height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--bsm-text-3);
+  cursor: grab;
+  touch-action: none;
+  flex: none;
+}
+.bsm-dock-grip::before {
+  content: "";
+  width: 10px;
+  height: 14px;
+  background: radial-gradient(circle, currentColor 1px, transparent 1.5px) 0 0 / 5px 4px;
+}
+.bsm-dock-grip:hover { background-color: var(--bsm-surface-2); color: var(--bsm-text); }
+@media (prefers-reduced-motion: reduce) {
+  .bsm-root .bsm-dock-launcher { transition: none; }
+}
+
 .bsm-switch-row {
   display: flex;
   align-items: center;
@@ -4869,6 +5006,19 @@ const BSM_COMMON_STYLES = `
   border-radius: 10px;
   background: var(--bsm-surface-2);
 }
+.bsm-panel-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+}
+.bsm-root .bsm-panel-actions [aria-pressed="true"] {
+  color: var(--bsm-blue);
+  background: var(--bsm-blue-soft);
+}
+.bsm-shared-settings { display: grid; gap: 10px; }
+.bsm-shared-settings p { margin: 0; color: var(--bsm-text-2); font-size: 12px; }
+.bsm-shared-settings-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 `;
 
 const BSM_STYLES = `
@@ -5150,6 +5300,39 @@ ${BSM_COMMON_STYLES}
   background: var(--bsm-pink-soft);
   color: var(--bsm-pink);
 }
+
+/* Content blocking */
+.bsm-content-block-body > section { min-width: 0; }
+.bsm-content-block-body .bsm-section { display: grid; gap: 10px; }
+.bsm-content-block-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.bsm-content-block-actions input[type="search"] { flex: 1 1 170px; }
+.bsm-content-block-body :is(select, textarea) { max-width: 100%; }
+.bsm-content-block-body textarea { display: block; width: 100%; margin-top: 5px; }
+.bsm-content-block-body .bsm-form-grid select { display: block; margin-top: 5px; }
+.bsm-content-block-status { margin: 0; color: var(--bsm-text-2); font-size: 12px; overflow-wrap: anywhere; }
+.bsm-content-block-status:empty { display: none; }
+.bsm-content-block-list { display: grid; min-width: 0; }
+.bsm-content-block-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 8px 0;
+  border-top: 1px solid var(--bsm-border);
+}
+.bsm-content-block-row span { flex: 1 1 auto; overflow-wrap: anywhere; min-width: 0; }
+.bsm-content-block-row small { color: var(--bsm-text-2); text-align: right; flex: 0 1 auto; }
+.bsm-content-block-row input { flex: none; }
+.bsm-content-block-limits { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 218px), 1fr)); gap: 8px; }
+.bsm-content-block-limits fieldset {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  border: 1px solid var(--bsm-border);
+  border-radius: 8px;
+}
+.bsm-content-block-limits input { display: block; margin-top: 4px; width: 100%; min-width: 0; }
+.bsm-content-block-switches .bsm-switch-row { justify-content: space-between; }
 
 /* Flush section inside scrollable body (replaces floating stacked cards) */
 .bsm-section {
@@ -5798,6 +5981,7 @@ ${BSM_COMMON_STYLES}
   padding: 12px 18px;
   border-top: 1px solid var(--bsm-border);
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   gap: 8px;
 }
@@ -6912,6 +7096,33 @@ ${BSM_COMMON_STYLES}
     grid-template-columns: 1fr;
   }
 }
+.bsm-root .bsm-floating-workbench {
+  position: absolute;
+  width: min(780px, calc(100% - 16px));
+  height: min(650px, calc(100% - 16px));
+  border-radius: 16px;
+}
+.bsm-root .bsm-floating-space {
+  width: min(1200px, 88%, calc(100% - 16px));
+  height: min(820px, 86%, calc(100% - 16px));
+}
+.bsm-root .bsm-floating-block { grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
+.bsm-root .bsm-floating-block[data-view="settings"] {
+  width: min(var(--bsm-compact-panel-width), calc(100% - 16px));
+  height: auto;
+  max-height: calc(100% - 16px);
+}
+@media (max-width: 720px) {
+  .bsm-root .bsm-floating-space { width: calc(100% - 16px); }
+}
+.bsm-root .bsm-floating-backdrop {
+  background: transparent;
+  backdrop-filter: none;
+  pointer-events: none;
+  visibility: hidden;
+}
+.bsm-root .bsm-floating-backdrop.open { visibility: visible; }
+.bsm-floating-backdrop.open > .bsm-floating-workbench { pointer-events: auto; }
 `;
 
 function injectBsmStyles() {
@@ -6930,6 +7141,9 @@ function bindBsmTheme(root) {
     root.dataset.theme = theme === 'auto' ? (colorScheme.matches ? 'dark' : 'light') : theme;
   };
   colorScheme.addEventListener('change', applyTheme);
+  watchSettingsChange((current, previous) => {
+    if (current.theme !== previous.theme) applyTheme();
+  });
   applyTheme();
   return applyTheme;
 }
@@ -6938,8 +7152,45 @@ function bindBsmTheme(root) {
   // ==================== ui/components.js ====================
 let toastContainer = null;
 
+function floatingPanelActions(name) {
+  return `
+    <div class="bsm-panel-actions">
+      <button type="button" class="bsm-btn bsm-btn-ghost bsm-btn-sm" data-panel-settings
+        aria-label="设置" aria-pressed="false" title="设置">${ICONS.settings}<span>设置</span></button>
+      <button type="button" class="bsm-btn bsm-btn-ghost bsm-btn-sm" data-panel-close
+        aria-label="关闭${name}" title="关闭${name}">${ICONS.close}</button>
+    </div>`;
+}
+
+function isEditableKeyboardTarget(target) {
+  return Boolean(target?.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target?.tagName));
+}
+
 function getRootContainer() {
   return document.getElementById('bsm-root') || document.body;
+}
+
+function bindDialogKeys(dialog, close) {
+  dialog.addEventListener('keydown', event => {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      close();
+      return;
+    }
+    if (event.key !== 'Tab') return;
+    const focusable = Array.from(dialog.querySelectorAll(
+      'button, input, select, textarea, a[href], summary, [tabindex], [contenteditable="true"]',
+    )).filter(element => element.tabIndex >= 0
+      && !element.matches(':disabled') && !element.closest('[inert]') && element.getClientRects().length);
+    const first = focusable[0];
+    const last = focusable.at(-1);
+    const from = document.activeElement;
+    if (!first || from === dialog || (event.shiftKey ? from === first : from === last)) {
+      event.preventDefault();
+      (event.shiftKey ? last : first)?.focus();
+    }
+  });
 }
 
 function showToast(message, type = 'info', duration = 3200, options = null) {
@@ -7018,6 +7269,7 @@ function openModal({ title, bodyHTML = '', bodyNode = null, buttons = [], width 
     header.className = 'bsm-modal-header';
     header.innerHTML = `<span>${escapeHTML(title)}</span>`;
     const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
     closeBtn.className = 'bsm-btn bsm-btn-ghost bsm-btn-sm';
     closeBtn.setAttribute('aria-label', '关闭对话框');
     closeBtn.innerHTML = ICONS.close;
@@ -7032,6 +7284,7 @@ function openModal({ title, bodyHTML = '', bodyNode = null, buttons = [], width 
     footer.className = 'bsm-modal-footer';
 
     const close = (value = null) => {
+      if (!overlay.isConnected) return;
       overlay.remove();
       resolve(value);
       if (previousFocus?.isConnected) previousFocus.focus();
@@ -7041,11 +7294,7 @@ function openModal({ title, bodyHTML = '', bodyNode = null, buttons = [], width 
     overlay.addEventListener('click', (e) => {
       if (e.target === overlay) close(null);
     });
-    modal.addEventListener('keydown', (event) => {
-      if (event.key !== 'Escape') return;
-      event.stopPropagation();
-      close(null);
-    });
+    bindDialogKeys(modal, close);
 
     for (const btnCfg of buttons) {
       const btn = document.createElement('button');
@@ -7118,17 +7367,8 @@ function openDrawer({ title, bodyNode }) {
   body.style.flex = '1';
   if (bodyNode) body.appendChild(bodyNode);
 
-  let closed = false;
-  const onKeyDown = (event) => {
-    if (event.key !== 'Escape') return;
-    if (getRootContainer().querySelector('.bsm-modal-overlay')) return;
-    event.stopPropagation();
-    close();
-  };
   const close = () => {
-    if (closed) return;
-    closed = true;
-    window.removeEventListener('keydown', onKeyDown);
+    if (!overlay.isConnected) return;
     overlay.remove();
     if (previousFocus?.isConnected) previousFocus.focus();
   };
@@ -7136,7 +7376,7 @@ function openDrawer({ title, bodyNode }) {
   overlay.addEventListener('click', (e) => {
     if (e.target === overlay) close();
   });
-  window.addEventListener('keydown', onKeyDown);
+  bindDialogKeys(drawer, close);
 
   drawer.appendChild(header);
   drawer.appendChild(body);
@@ -7451,6 +7691,8 @@ function setWorkbenchOptions(select, options, placeholder = '请选择') {
 
 async function runWorkbenchTask(container, task, { progress = null } = {}) {
   if (container.dataset.busy) return;
+  const doc = container.ownerDocument;
+  const previousFocus = doc?.activeElement;
   container.dataset.busy = 'true';
   container.classList.add('bsm-busy');
   container.dispatchEvent(new Event('bsm-task-state', { bubbles: true }));
@@ -7471,6 +7713,7 @@ async function runWorkbenchTask(container, task, { progress = null } = {}) {
     container.classList.remove('bsm-busy');
     delete container.dataset.busy;
     container.dispatchEvent(new Event('bsm-task-state', { bubbles: true }));
+    if (doc && doc.activeElement === doc.body && previousFocus?.isConnected) previousFocus.focus();
   }
 }
 
@@ -7752,7 +7995,10 @@ function refreshQuickUnfollowBadge() {
   }
 
   if (quFabEl && quFabEl.isConnected) {
-    quFabEl.textContent = `取关记录 (${count})`;
+    const label = `取关记录（${count}）`;
+    quFabEl.setAttribute('aria-label', label);
+    quFabEl.title = label;
+    if (!quFabEl.classList.contains('bsm-dock-action')) quFabEl.textContent = label;
     const enabled = settingsStore.get('enableNativeQuickUnfollow');
     quFabEl.hidden = !quIsFollowListPage() || (!enabled && count === 0);
   }
@@ -8082,13 +8328,14 @@ function quEnsureFab() {
     refreshQuickUnfollowBadge();
     return;
   }
-  const host = document.getElementById('bsm-root') || document.body;
+  const root = document.getElementById('bsm-root');
+  const rail = root?.querySelector('[data-bsm-dock-rail]');
   quFabEl = document.createElement('button');
   quFabEl.type = 'button';
-  quFabEl.className = 'bsm-unfollow-fab';
-  quFabEl.title = '查看取关记录并一键撤回';
+  quFabEl.className = rail ? 'bsm-unfollow-fab bsm-dock-action' : 'bsm-unfollow-fab';
+  if (rail) quFabEl.innerHTML = ICONS.history;
   quFabEl.onclick = () => void openUnfollowHistoryDrawer();
-  host.appendChild(quFabEl);
+  (rail || root || document.body).appendChild(quFabEl);
   refreshQuickUnfollowBadge();
 }
 
@@ -13557,10 +13804,67 @@ function mountFavFixView(view, { getOwner, setHeaderActions }) {
 }
 
 
+  // ==================== ui/views/shared-settings-view.js ====================
+function mountSharedSettings(view, { openDownloadSettings } = {}) {
+  view.innerHTML = `
+    <div class="bsm-shared-settings">
+      <p>这些设置适用于脚本支持的所有页面，更改后即时生效。</p>
+      <label class="bsm-switch-row">主题
+        <select class="bsm-select" name="theme">
+          <option value="auto">跟随系统</option>
+          <option value="light">浅色</option>
+          <option value="dark">深色</option>
+        </select>
+      </label>
+      <label class="bsm-switch-row">普通视频页显示评论 IP 属地 <input type="checkbox" name="showVideoIpLocation"></label>
+      <label class="bsm-switch-row">普通视频页显示 BV 号 <input type="checkbox" name="showVideoBvid"></label>
+      <div class="bsm-shared-settings-actions">
+        <button type="button" class="bsm-btn bsm-btn-sm" data-reset-dock>恢复浮动入口位置</button>
+        ${openDownloadSettings ? '<button type="button" class="bsm-btn bsm-btn-sm" data-download-settings>打开下载设置</button>' : ''}
+        <p role="status" data-settings-status></p>
+      </div>
+    </div>`;
+  const fields = view.querySelectorAll('select, input');
+  const status = view.querySelector('[data-settings-status]');
+  const render = (values = settingsStore.getAll()) => {
+    for (const field of fields) {
+      if (field.type === 'checkbox') field.checked = values[field.name];
+      else field.value = values[field.name];
+    }
+  };
+  for (const field of fields) {
+    field.addEventListener('change', () => {
+      status.textContent = '';
+      settingsStore.set(field.name, field.type === 'checkbox' ? field.checked : field.value);
+    });
+  }
+  view.querySelector('[data-reset-dock]').onclick = () => {
+    resetFloatingDock();
+    status.textContent = '已恢复到左侧默认位置';
+  };
+  if (openDownloadSettings) view.querySelector('[data-download-settings]').onclick = openDownloadSettings;
+  watchSettingsChange(render);
+  render();
+  return render;
+}
+
+function mountCompactSettingsView(view) {
+  const body = document.createElement('div');
+  body.className = 'bsm-view-body';
+  view.append(body);
+  const syncShared = mountSharedSettings(body);
+  return { onOpen: () => syncShared() };
+}
+
+
   // ==================== ui/views/settings-view.js ====================
-function mountSettingsView(view, { applyTheme, setHeaderActions }) {
+function mountSettingsView(view, { setHeaderActions }) {
   view.innerHTML = `
     <div class="bsm-view-body">
+      <section class="bsm-section">
+        <h3>通用设置</h3>
+        <div data-shared-settings></div>
+      </section>
       <div data-settings></div>
       <section class="bsm-section">
         <h3>缓存管理</h3>
@@ -13568,13 +13872,12 @@ function mountSettingsView(view, { applyTheme, setHeaderActions }) {
       </section>
     </div>
     <div class="bsm-view-dock" data-setting-actions>
-      <button type="button" class="bsm-btn bsm-btn-primary" data-save>保存设置</button>
+      <button type="button" class="bsm-btn bsm-btn-primary" data-save>保存空间设置</button>
       <button type="button" class="bsm-btn" data-reset>恢复默认设置</button>
     </div>`;
   const settings = view.querySelector('[data-settings]');
   const privacy = [['公开', 0], ['私密', 1]];
   const sectionStart = new Map([
-    ['theme', '外观'],
     ['enableNativeFavFix', '原生页面增强'],
     ['batchOperationDelay', '批量操作与分区分类'],
     ['autoExtendUserInfo', '关注管理'],
@@ -13582,7 +13885,6 @@ function mountSettingsView(view, { applyTheme, setHeaderActions }) {
   ]);
   let fields;
   for (const [label, key, type, spec] of [
-    ['主题', 'theme', 'select', [['跟随系统', 'auto'], ['浅色', 'light'], ['深色', 'dark']]],
     ['在原生收藏夹开启自动修复', 'enableNativeFavFix', 'checkbox'],
     ['在原生收藏夹开启下拉自动拼接下一页', 'enableNativeInfiniteScroll', 'checkbox'],
     ['在原生关注页开启下拉自动拼接下一页', 'enableNativeFollowInfiniteScroll', 'checkbox'],
@@ -13639,7 +13941,6 @@ function mountSettingsView(view, { applyTheme, setHeaderActions }) {
   }
 
   function refreshSettingEffects() {
-    applyTheme();
     stopNativeFavFixer();
     stopNativeFavPager();
     stopNativeFollowPager();
@@ -13661,13 +13962,14 @@ function mountSettingsView(view, { applyTheme, setHeaderActions }) {
     }
     settingsStore.patch(values);
     refreshSettingEffects();
-    showToast('已保存设置', 'success');
+    showToast('已保存空间设置', 'success');
   };
   view.querySelector('[data-reset]').onclick = () => runWorkbenchTask(view, async () => {
-    if (!await confirmDialog('恢复默认设置', '确定将工作台的各项设置恢复为默认值？')) return;
+    if (!await confirmDialog('恢复默认设置', '将主题、视频显示选项和空间管理设置恢复为默认值？')) return;
     settingsStore.reset();
     populateSettings();
     refreshSettingEffects();
+    showToast('已恢复默认设置', 'success');
   });
 
   function renderCacheControls() {
@@ -13691,17 +13993,1544 @@ function mountSettingsView(view, { applyTheme, setHeaderActions }) {
       cacheList.append(row);
     }
   }
+  const syncShared = mountSharedSettings(view.querySelector('[data-shared-settings]'));
   populateSettings();
   renderCacheControls();
   if (setHeaderActions) {
     setHeaderActions(view.querySelector('[data-reset]'), view.querySelector('[data-save]'));
     view.querySelector('[data-setting-actions]').remove();
   }
+  return { onOpen: () => syncShared() };
+}
+
+
+  // ==================== modules/content-block-rules.js ====================
+// Rule names in the import format follow 哔哩哔哩屏蔽增强器 2.21 by byhgz.
+const BLOCK_CONTENT_SETTINGS_KEY = 'bsm:content-block';
+const BLOCK_RULE_LIMIT = 10000;
+const BLOCK_RULE_VALUE_LIMIT = 300;
+
+const BLOCK_RULE_TYPES = [
+  ['precise_uid_white', '用户 UID 白名单', 'uid', 'id', true],
+  ['videoTag_combination_white', '视频标签组合白名单', 'tags', 'combination', true],
+  ['precise_uid', '用户 UID', 'uid', 'id'],
+  ['precise_name', '用户名（精确）', 'name', 'exact'],
+  ['name', '用户名（关键词）', 'name', 'keyword'],
+  ['nameCanonical', '用户名（正则）', 'name', 'regex'],
+  ['precise_video_bv', '视频 BV 号', 'bv', 'bv'],
+  ['title', '视频标题（关键词）', 'title', 'keyword'],
+  ['titleCanonical', '视频标题（正则）', 'title', 'regex'],
+  ['precise_videoTag', '视频标签（精确）', 'tags', 'exact'],
+  ['videoTag', '视频标签（关键词）', 'tags', 'keyword'],
+  ['videoTagCanonical', '视频标签（正则）', 'tags', 'regex'],
+  ['videoTag_preciseCombination', '视频标签组合', 'tags', 'combination'],
+  ['videoDesc', '视频简介（关键词）', 'description', 'keyword'],
+  ['videoDescCanonical', '视频简介（正则）', 'description', 'regex'],
+  ['commentOn', '评论内容（关键词）', 'comment', 'keyword'],
+  ['commentOnCanonical', '评论内容（正则）', 'comment', 'regex'],
+  ['dynamic', '动态正文（关键词）', 'dynamic', 'keyword'],
+  ['dynamicCanonical', '动态正文（正则）', 'dynamic', 'regex'],
+  ['dynamic_video', '动态视频标题（关键词）', 'dynamicVideo', 'keyword'],
+  ['dynamic_videoCanonical', '动态视频标题（正则）', 'dynamicVideo', 'regex'],
+  ['precise_tag', '动态话题（精确）', 'topics', 'exact'],
+  ['tag', '动态话题（关键词）', 'topics', 'keyword'],
+  ['tagCanonical', '动态话题（正则）', 'topics', 'regex'],
+  ['liveTitle', '直播标题（关键词）', 'liveTitle', 'keyword'],
+  ['liveTitleCanonical', '直播标题（正则）', 'liveTitle', 'regex'],
+  ['precise_live_uid', '直播主播 UID', 'liveUid', 'id'],
+  ['precise_liveRoomId', '直播间号', 'room', 'id'],
+  ['precise_partition', '直播分区', 'partition', 'exact'],
+  ['liveBarrage', '直播弹幕（关键词）', 'liveBarrage', 'keyword'],
+  ['liveBarrageCanonical', '直播弹幕（正则）', 'liveBarrage', 'regex'],
+  ['videoBarrage', '视频弹幕（关键词）', 'videoBarrage', 'keyword'],
+  ['videoBarrageCanonical', '视频弹幕（正则）', 'videoBarrage', 'regex'],
+  ['hotSearchKey', '热搜（关键词）', 'hotSearch', 'keyword'],
+  ['hotSearchKeyCanonical', '热搜（正则）', 'hotSearch', 'regex'],
+  ['signature', '用户签名（关键词）', 'signature', 'keyword'],
+  ['signatureCanonical', '用户签名（正则）', 'signature', 'regex'],
+  ['precise_fanCard', '粉丝牌名', 'fanCard', 'exact'],
+  ['precise_avatarPendantName', '头像挂件名（精确）', 'pendant', 'exact'],
+  ['avatarPendantName', '头像挂件名（关键词）', 'pendant', 'keyword'],
+  ['argue_msg', '争议提示（关键词）', 'warning', 'keyword'],
+  ['argue_msg_precise', '争议提示（精确）', 'warning', 'exact'],
+  ['precise_decoration_id', '装扮 ID', 'decoration', 'id'],
+  ['precise_decoration_collection_id', '装扮收藏集 ID', 'decorationCollection', 'id'],
+].map(([key, label, field, mode, allow = false]) => ({ key, label, field, mode, allow }));
+
+const blockRuleTypes = new Map(BLOCK_RULE_TYPES.map(type => [type.key, type]));
+
+const BLOCK_METRICS = [
+  { key: 'duration', label: '视频时长（秒）', min: 'minDuration', max: 'maxDuration' },
+  { key: 'plays', label: '播放量', min: 'minPlays', max: 'maxPlays' },
+  { key: 'danmaku', label: '弹幕量', min: 'minDanmaku', max: 'maxDanmaku' },
+  { key: 'level', label: '评论用户等级', min: 'minLevel', max: 'maxLevel' },
+  { key: 'fanLevel', label: '粉丝牌等级', min: 'minFanLevel', max: 'maxFanLevel' },
+  { key: 'commentLength', label: '评论字数', min: 'minCommentLength', max: 'maxCommentLength' },
+  { key: 'likeRate', label: '点赞率（%）', min: 'minLikeRate', max: 'maxLikeRate', step: 0.01 },
+  { key: 'interactionRate', label: '互动率（%）', min: 'minInteractionRate', max: 'maxInteractionRate', step: 0.01 },
+];
+
+const BLOCK_PAGES = {
+  home: '首页', search: '搜索', video: '视频与番剧', popular: '热门与排行榜',
+  space: '个人空间', dynamic: '动态', live: '直播', article: '专栏与帖子', message: '消息', history: '历史记录',
+};
+
+const blockPageDefaults = Object.fromEntries(Object.keys(BLOCK_PAGES).map(key => [key, true]));
+const contentBlockEvents = new EventTarget();
+let contentBlockPaused = false;
+const contentBlockLog = [];
+
+function readBlockText(value) {
+  return typeof value === 'string' ? value.trim() : '';
+}
+
+function normalizeBlockRule(type, value) {
+  if (type.mode === 'combination') {
+    if (!Array.isArray(value) || value.length > 25) return null;
+    const tags = value.map(readBlockText);
+    if (tags.some(tag => !tag || tag.length > BLOCK_RULE_VALUE_LIMIT)) return null;
+    const unique = [...new Set(tags)].sort();
+    return unique.length > 1 ? unique : null;
+  }
+  if (type.mode === 'id' && Number.isSafeInteger(value)) value = String(value);
+  const text = readBlockText(value);
+  if (!text || text.length > BLOCK_RULE_VALUE_LIMIT) return null;
+  if (type.mode === 'id') return /^[1-9]\d{0,19}$/.test(text) ? text : null;
+  if (type.mode === 'bv') return /^bv[\da-z]{10}$/i.test(text) ? 'BV' + text.slice(2) : null;
+  if (type.mode === 'regex') {
+    try { new RegExp(text); } catch { return null; }
+  }
+  return text;
+}
+
+function blockRuleIdentity(type, value) {
+  if (type.mode === 'keyword') return value.toLowerCase();
+  return JSON.stringify(value);
+}
+
+function parseBlockRuleImport(text) {
+  if (text.length > 2 * 1024 * 1024) throw new Error('规则文件超过 2 MiB');
+  const data = JSON.parse(text);
+  if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('规则文件需要是 JSON 对象');
+  const rules = {};
+  const ignored = [];
+  let invalid = 0;
+  let duplicates = 0;
+  let count = 0;
+  for (const [key, values] of Object.entries(data)) {
+    const type = blockRuleTypes.get(key);
+    if (!type) {
+      ignored.push(key);
+      continue;
+    }
+    if (!Array.isArray(values)) {
+      invalid++;
+      continue;
+    }
+    const seen = new Set();
+    for (const raw of values) {
+      const value = normalizeBlockRule(type, raw);
+      if (value === null) {
+        invalid++;
+        continue;
+      }
+      const id = blockRuleIdentity(type, value);
+      if (seen.has(id)) {
+        duplicates++;
+        continue;
+      }
+      if (++count > BLOCK_RULE_LIMIT) throw new Error('规则数量超过 10,000 条');
+      seen.add(id);
+      (rules[key] ||= []).push(value);
+    }
+  }
+  return { rules, ignored, invalid, duplicates, count };
+}
+
+function mergeBlockRuleImport(saved, imported, replace) {
+  const rules = { ...saved };
+  for (const [key, values] of Object.entries(imported)) {
+    const type = blockRuleTypes.get(key);
+    const old = replace ? [] : saved[key] || [];
+    const seen = new Set(old.map(value => blockRuleIdentity(type, value)));
+    rules[key] = [...old];
+    for (const value of values) {
+      const id = blockRuleIdentity(type, value);
+      if (seen.has(id)) continue;
+      seen.add(id);
+      rules[key].push(value);
+    }
+  }
+  if (Object.values(rules).reduce((count, values) => count + values.length, 0) > BLOCK_RULE_LIMIT) {
+    throw new Error('保存后的规则数量超过 10,000 条');
+  }
+  return rules;
+}
+
+function compileBlockRules(rules) {
+  return BLOCK_RULE_TYPES.flatMap(type => {
+    const values = rules[type.key];
+    if (!Array.isArray(values) || !values.length) return [];
+    const compiled = values.flatMap(value => {
+      try {
+        return [{ value, query: type.mode === 'regex' ? new RegExp(value) : type.mode === 'keyword' ? value.toLowerCase() : value }];
+      } catch {
+        return [];
+      }
+    });
+    const exact = ['id', 'bv', 'exact'].includes(type.mode)
+      ? new Map(compiled.map(({ value }) => [value, { key: type.key, value }]))
+      : null;
+    return [{ ...type, compiled, exact }];
+  });
+}
+
+function matchBlockedContent(item, rules, limits = {}) {
+  for (const rule of rules) {
+    const raw = rule.field === 'title' && item.kind !== 'video' ? undefined
+      : rule.field === 'comment' && item.kind === 'comment' ? item.text
+      : rule.field === item.kind && ['dynamic', 'hotSearch', 'videoBarrage', 'liveBarrage'].includes(item.kind) ? item.text
+      : item[rule.field];
+    const values = Array.isArray(raw) ? raw : raw ? [raw] : [];
+    if (!values.length) continue;
+    let match;
+    if (rule.exact) {
+      match = values.map(value => rule.exact.get(String(value))).find(Boolean);
+    } else if (rule.mode === 'combination') {
+      match = rule.compiled.find(({ query }) => query.every(tag => values.includes(tag)));
+    } else if (rule.mode === 'regex') {
+      const subjects = values.map(value => String(value).slice(0, 1000).replace(/\s/g, ''));
+      match = rule.compiled.find(({ query }) => subjects.some(value => query.test(value)));
+    } else {
+      const subjects = values.map(value => String(value).toLowerCase());
+      match = rule.compiled.find(({ query }) => subjects.some(value => value.includes(query)));
+    }
+    if (match) return rule.allow ? null : { key: rule.key, value: match.value };
+  }
+  if (item.kind === 'video' && Number.isFinite(item.publishedAt)
+    && Number.isFinite(limits.blockPublishedFrom) && Number.isFinite(limits.blockPublishedUntil)
+    && item.publishedAt >= limits.blockPublishedFrom && item.publishedAt < limits.blockPublishedUntil) {
+    return { key: 'publishedAt', label: '投稿日期', value: new Date(item.publishedAt).toLocaleDateString() };
+  }
+  for (const metric of BLOCK_METRICS) {
+    const value = item[metric.key];
+    if (!Number.isFinite(value)) continue;
+    for (const [key, compare] of [[metric.min, value < limits[metric.min]], [metric.max, value > limits[metric.max]]]) {
+      if (Number.isFinite(limits[key]) && compare) return { key, value: limits[key], label: metric.label };
+    }
+  }
+  return null;
+}
+
+function readContentBlock() {
+  const saved = gmStore.get(BLOCK_CONTENT_SETTINGS_KEY, {});
+  return {
+    enabled: saved.enabled !== false,
+    shortcuts: saved.shortcuts === true,
+    hideAds: saved.hideAds === true,
+    hideHotSearch: saved.hideHotSearch === true,
+    log: saved.log === true,
+    responseFilter: saved.responseFilter === true,
+    pages: { ...blockPageDefaults, ...saved.pages },
+    rules: saved.rules || {},
+    limits: saved.limits || {},
+    replacements: Array.isArray(saved.replacements) ? saved.replacements : [],
+  };
+}
+
+function updateContentBlock(change) {
+  const next = { ...readContentBlock(), ...change };
+  gmStore.set(BLOCK_CONTENT_SETTINGS_KEY, next);
+  contentBlockEvents.dispatchEvent(new Event('change'));
+}
+
+function watchContentBlock(callback) {
+  contentBlockEvents.addEventListener('change', callback);
+  return () => contentBlockEvents.removeEventListener('change', callback);
+}
+
+function startContentBlockStorageSync() {
+  if (typeof GM_addValueChangeListener === 'function') {
+    GM_addValueChangeListener(BLOCK_CONTENT_SETTINGS_KEY, (_key, _old, _value, remote) => {
+      if (remote) contentBlockEvents.dispatchEvent(new Event('change'));
+    });
+  }
+}
+
+function changeContentBlockRule(key, raw, remove = false) {
+  const type = blockRuleTypes.get(key);
+  const value = type && normalizeBlockRule(type, raw);
+  if (value == null) throw new Error('规则内容无效');
+  const { rules } = readContentBlock();
+  const current = rules[key] || [];
+  const id = blockRuleIdentity(type, value);
+  const exists = current.some(rule => blockRuleIdentity(type, rule) === id);
+  if (remove ? !exists : exists) return false;
+  const next = remove
+    ? { ...rules, [key]: current.filter(rule => blockRuleIdentity(type, rule) !== id) }
+    : mergeBlockRuleImport(rules, { [key]: [value] }, false);
+  updateContentBlock({ rules: next });
+  return true;
+}
+
+function isContentBlockPaused() {
+  return contentBlockPaused;
+}
+
+function toggleContentBlockPause() {
+  contentBlockPaused = !contentBlockPaused;
+  contentBlockEvents.dispatchEvent(new Event('change'));
+}
+
+function logContentBlock(item, reason) {
+  const label = blockRuleTypes.get(reason.key)?.label || reason.label || reason.key;
+  const subject = String(item.title || item.liveTitle || item.text || item.name || item.bv || '').slice(0, 200);
+  contentBlockLog.unshift({ time: Date.now(), label, subject, reason: reason.value });
+  if (contentBlockLog.length > 100) contentBlockLog.pop();
+}
+
+function getContentBlockLog() {
+  return [...contentBlockLog];
+}
+
+function clearContentBlockLog() {
+  contentBlockLog.length = 0;
+}
+
+
+  // ==================== modules/content-block.js ====================
+const blockHiddenAttribute = 'data-bsm-content-hidden';
+const blockShortcutAttribute = 'data-bsm-content-shortcuts';
+const blockStyleAttribute = 'data-bsm-content-style';
+
+const CONTENT_BLOCK_MATCHES = [
+  '*://www.bilibili.com/*', '*://space.bilibili.com/*', '*://search.bilibili.com/*',
+  '*://t.bilibili.com/*', '*://live.bilibili.com/*', '*://message.bilibili.com/*',
+];
+
+const CONTENT_BLOCK_EXCLUDES = [
+  '*://message.bilibili.com/pages/nav/header_sync*',
+  '*://message.bilibili.com/pages/nav/index_new_pc_sync*',
+  '*://live.bilibili.com/blackboard/dropdown-menu.html*',
+  '*://live.bilibili.com/p/html/live-web-mng/*',
+  '*://www.bilibili.com/correspond/*',
+];
+
+function getContentBlockPage(href) {
+  const { hostname, pathname } = new URL(href);
+  if (hostname === 'message.bilibili.com') return /^\/pages\/nav\//.test(pathname) ? null : 'message';
+  if (hostname === 'live.bilibili.com') return /^\/(?:blackboard|p\/html\/live-web-mng)\//.test(pathname) ? null : 'live';
+  if (hostname === 'search.bilibili.com') return 'search';
+  if (hostname === 't.bilibili.com') return 'dynamic';
+  if (hostname === 'space.bilibili.com') return 'space';
+  if (hostname !== 'www.bilibili.com') return null;
+  const route = pathname.replace(/^\/[a-z]{2}(?:-[a-z]+)?(?=\/)/i, '');
+  if (route === '/') return 'home';
+  if (/^\/(video|list|bangumi\/play|cheese\/play|festival)(\/|$)/.test(route)) return 'video';
+  if (/^\/(v\/popular|ranking)(\/|$)/.test(route)) return 'popular';
+  if (/^\/(read|opus|v\/topic)(\/|$)/.test(route)) return 'article';
+  if (/^\/history(\/|$)/.test(route) || route === '/account/history') return 'history';
+  return null;
+}
+
+function parseBlockMetric(value, duration = false) {
+  const text = String(value ?? '').trim().replace(/,/g, '');
+  if (duration && /^\d+(?::\d{2}){1,2}$/.test(text)) {
+    return text.split(':').reduce((sum, part) => sum * 60 + Number(part), 0);
+  }
+  const match = /^(\d+(?:\.\d+)?)([万亿]?)$/.exec(text);
+  if (!match) return undefined;
+  const unit = { 万: 1e4, 亿: 1e8 };
+  return Math.round(Number(match[1]) * (unit[match[2]] || 1));
+}
+
+function blockText(element) {
+  return (element?.getAttribute('title') || element?.textContent || '').trim();
+}
+
+function blockField(root, selector) {
+  // Read only the subject's own text. Quick actions live outside these fields.
+  return blockText(root.querySelector(selector));
+}
+
+function blockLinkValue(link, host, matcher) {
+  try {
+    const url = new URL(link, location.href);
+    if (url.hostname !== host) return undefined;
+    return url.pathname.match(matcher)?.[1];
+  } catch {
+    return undefined;
+  }
+}
+
+function blockUid(el) {
+  const own = String(el?.getAttribute('data-mid') || el?.getAttribute('data-uid') || '');
+  if (/^[1-9]\d*$/.test(own)) return own;
+  const link = el?.matches('a[href]') ? el : el?.querySelector('a[href*="space.bilibili.com/"]');
+  return link ? blockLinkValue(link.getAttribute('href'), 'space.bilibili.com', /^\/(\d+)(?:\/|$)/) : undefined;
+}
+
+function blockBvid(el) {
+  const direct = el?.getAttribute('data-bvid');
+  if (direct && /^bv[\da-z]{10}$/i.test(direct)) return 'BV' + direct.slice(2);
+  const link = el?.matches('a[href]') ? el : el?.querySelector('a[href*="/video/BV"], a[href*="/video/bv"]');
+  const bv = link ? blockLinkValue(link.getAttribute('href'), 'www.bilibili.com', /\/video\/(bv[\da-z]{10})(?:\/|$)/i) : undefined;
+  return bv && 'BV' + bv.slice(2);
+}
+
+function getBlockCurrentVideo() {
+  const path = location.pathname.match(/\/video\/(bv[\da-z]{10})(?:\/|$)/i);
+  const canonical = document.querySelector('link[rel="canonical"]')?.href;
+  // An AV route may publish a canonical BV link. Never reuse a stale canonical URL on other routes.
+  const selected = /\/(?:list|festival)\//.test(location.pathname) ? new URL(location.href).searchParams.get('bvid') : null;
+  const bv = path?.[1] || (/^BV[\da-z]{10}$/i.test(selected || '') ? selected : null)
+    || (/\/video\/av\d+\/?$/i.test(location.pathname)
+    ? blockLinkValue(canonical, 'www.bilibili.com', /\/video\/(bv[\da-z]{10})(?:\/|$)/i) : undefined);
+  const author = document.querySelector('.up-info-container .up-name, .video-info-container .up-name, .up-info-container a[href*="space.bilibili.com"]');
+  return { bv: bv && 'BV' + bv.slice(2), uid: bv ? blockUid(author) : undefined };
+}
+
+const blockVideoCards = '.bili-video-card, .recommend-list-v1 .video-page-card-small, .video-list .video-list-item, .small-item, .upload-video-card, .bili-rank-list-video__item, .rank-list > li, #history_list > .history-record';
+const blockVideoTitle = '.bili-video-card__info--tit, .bili-video-card__title, .rank-video-card__info--tit, .video-card-title, .title, a.title';
+const blockVideoAuthor = '.bili-video-card__info--author, .bili-video-card__author, .upname, .up-name, .upper, .name';
+const blockTopics = '.bili-dyn-topic, .bili-rich-text-topic, a[href*="/v/topic/detail"]';
+
+function readBlockVideoCard(el) {
+  const bv = blockBvid(el);
+  const videoLink = el.querySelector('a[href*="/video/"]');
+  const title = blockField(el, blockVideoTitle) || blockText(videoLink);
+  if (!bv && (!videoLink || !title)) return null;
+  const author = el.querySelector(blockVideoAuthor);
+  const stats = [...el.querySelectorAll('.bili-video-card__stats--item, .bili-cover-card__stats span, .play-text, .danmaku-text')];
+  const durationNode = el.querySelector('.bili-video-card__stats__duration, .duration, .bili-cover-card__duration');
+  return {
+    kind: 'video', title, bv, uid: blockUid(author) || blockUid(el), name: blockText(author).replace(/^UP\s*/, ''),
+    description: blockField(el, '.bili-video-card__info--desc, .bili-video-card__subtitle'),
+    tags: [...el.querySelectorAll('.bili-video-card__tags a, .bili-video-card__tags .tag')].map(blockText).filter(Boolean),
+    duration: parseBlockMetric(blockText(durationNode), true),
+    publishedAt: Date.parse(el.querySelector('time[datetime]')?.getAttribute('datetime')),
+    plays: parseBlockMetric(blockText(stats[0])),
+    danmaku: parseBlockMetric(blockText(stats[1])),
+    actionHost: el.querySelector('.bili-video-card__info--bottom, .bili-video-card__details, .video-card__info, .info') || el,
+  };
+}
+
+function readBlockComment(el) {
+  const data = el.data;
+  const member = data?.member;
+  const root = el.shadowRoot || el;
+  const author = root.querySelector('#user-name a, .sub-user-name, .user-name, .user > .name');
+  const content = root.querySelector('#content bili-rich-text, #content, .reply-content, .content-warp, .con > .text, .text-con');
+  const text = data?.content?.message || blockText(content);
+  if (typeof text !== 'string' || (!content && !text)) return null;
+  const img = root.querySelector('#user-level img, .level-link img');
+  const ornament = root.querySelector('#ornament bili-comment-user-sailing-card');
+  const ornamentSource = ornament?.shadowRoot?.querySelector('img')?.src;
+  const ornamentParams = ornamentSource ? new URL(ornamentSource).searchParams : null;
+  const domLevel = img?.getAttribute('src')?.match(/level[_-]?(\d)/i)?.[1];
+  return {
+    kind: 'comment', text, name: member?.uname || blockText(author),
+    uid: member?.mid ? String(member.mid) : blockUid(author) || blockUid(el),
+    level: parseBlockMetric(member?.is_senior_member === 1 ? 7 : member?.level_info?.current_level ?? domLevel),
+    fanCard: member?.fans_detail?.medal_name, fanLevel: parseBlockMetric(member?.fans_detail?.level),
+    pendant: member?.pendant?.name,
+    decoration: ornamentParams?.get('item_id') || member?.pendant?.pid,
+    decorationCollection: ornamentParams?.get('act_id'),
+    content, commentLength: [...text].length,
+    actionHost: root.querySelector('#main, .reply-info, .sub-reply-info') || root,
+  };
+}
+
+function readBlockDynamic(el) {
+  const text = blockField(el, '.bili-dyn-content__orig, .dyn-card-opus, .opus-module-content, .bili-rich-text, .dynamic-content');
+  const dynamicVideo = blockField(el, '.bili-dyn-card-video__title, .dyn-card-opus__title');
+  const author = el.querySelector('.bili-dyn-title__text, .bili-dyn-item__header, .opus-module-author');
+  if (!text && !dynamicVideo) return null;
+  return {
+    kind: 'dynamic', text, dynamicVideo, name: blockText(author), uid: blockUid(author) || blockUid(el), bv: blockBvid(el),
+    topics: [...el.querySelectorAll(blockTopics)].map(blockText).filter(Boolean),
+  };
+}
+
+function readBlockLive(el) {
+  const title = blockField(el, '.bili-live-card__info--tit, .room-title, .Item_roomTitle_ax3eD, .title');
+  const anchor = el.querySelector('a[href*="live.bilibili.com/"]');
+  const room = el.dataset.roomId || (anchor && blockLinkValue(anchor.getAttribute('href'), 'live.bilibili.com', /^\/(\d+)(?:\/|$)/));
+  if (!title && !room) return null;
+  const author = el.querySelector('.bili-live-card__info--uname, .room-anchor, .uname');
+  const uid = blockUid(author) || blockUid(el);
+  return {
+    kind: 'live', liveTitle: title, room, uid, liveUid: uid, name: blockText(author),
+    partition: blockField(el, '.area-name, .bili-live-card__info--area'), actionHost: author?.parentElement || el,
+  };
+}
+
+function readBlockDanmaku(el, live) {
+  const text = live ? el.getAttribute('data-danmaku') || blockField(el, '.danmaku-content, .chat-item-content, .chat-msg')
+    : blockField(el, '.bili-danmaku-x-dm-content, .bpx-player-dm-content') || blockText(el);
+  if (!text) return null;
+  return {
+    kind: live ? 'liveBarrage' : 'videoBarrage', text, uid: blockUid(el),
+    name: el.getAttribute('data-uname') || blockField(el, '.user-name, .user-name-text, .chat-item-user'),
+    fanCard: blockField(el, '.fans-medal-item .fans-medal-content, .fans-medal-content'),
+    fanLevel: parseBlockMetric(blockField(el, '.fans-medal-level-font')),
+  };
+}
+
+function readBlockProfile(el) {
+  const name = blockField(el, '.relation-card-info__uname, .user-name, .username, .name, .uname');
+  const uid = blockUid(el);
+  return name || uid ? {
+    kind: 'profile', name, uid, signature: blockField(el, '.relation-card-info__sign, .user-sign, .signature, .desc'),
+  } : null;
+}
+
+function readBlockMessage(el) {
+  const text = blockField(el, '.interaction-item__msg, .interaction-item__title');
+  const author = el.querySelector('.interaction-item__uname');
+  return text ? { kind: 'comment', text, name: blockText(author), uid: blockUid(author), commentLength: [...text].length } : null;
+}
+
+const blockDomAdapters = [
+  [blockVideoCards, readBlockVideoCard],
+  ['bili-comment-renderer, bili-comment-reply-renderer, .reply-item, .sub-reply-item, .comment-list > .list-item', readBlockComment],
+  ['.bili-dyn-item, .opus-detail > .opus-module', readBlockDynamic, ['space', 'dynamic', 'article']],
+  ['.bili-live-card, .room-card-wrapper, .room-card-ctnr, .live-room-cards > .video-list-item, #room-card-list > div', readBlockLive, ['home', 'search', 'live', 'video']],
+  ['#chat-items > .chat-item, #chat-items > [data-danmaku]', el => readBlockDanmaku(el, true), ['live']],
+  ['.bili-danmaku-x-dm, .bpx-player-row-dm-wrap, .bui-danmaku-item', el => readBlockDanmaku(el, false), ['video']],
+  ['.info-card, .user-grid > a, .fans-main .items > .item, .follow-main .items > .item', readBlockProfile, ['search', 'space']],
+  ['.reply-list > .interaction-item, .at-list > .interaction-item', readBlockMessage, ['message']],
+  ['.trending-item, .bili-dyn-trending-item', el => ({ kind: 'hotSearch', text: blockText(el) })],
+  ['.argue-msg, .video-argue', el => ({ kind: 'warning', warning: blockText(el) }), ['video']],
+];
+
+const blockDomStyles = `
+  [${blockHiddenAttribute}] { display: none !important; }
+  [${blockShortcutAttribute}] { display: inline-flex; align-items: center; gap: 4px; margin: 4px 0; flex-wrap: wrap; }
+  [${blockShortcutAttribute}] button {
+    font: inherit; font-size: 11px; line-height: 1.5; cursor: pointer;
+    padding: 1px 6px; border-radius: 6px; color: inherit;
+    border: 1px solid var(--bsm-border, #9499a0); background: transparent;
+  }
+`;
+
+function startContentBlock(watchRouteChanges) {
+  const roots = new Set();
+  const internalSelector = `#bsm-root, #bsm-video-settings, [${blockShortcutAttribute}]`;
+  const observer = new MutationObserver(records => {
+    if (records.some(({ target }) => {
+      const el = target.nodeType === 1 ? target : target.parentElement;
+      return !el?.closest(internalSelector);
+    })) schedule();
+  });
+  const marked = new Map();
+  const quick = new Map();
+  const replacements = new Map();
+  let timer;
+  let page = getContentBlockPage(location.href);
+  let settings;
+  let rules;
+  let scanAdapters;
+  let replacementMap;
+  let replacementPattern;
+
+  function schedule() {
+    if (timer || !page || !roots.size || !settings?.enabled || isContentBlockPaused()) return;
+    timer = setTimeout(scan, 140);
+  }
+
+  function watchRoot(root) {
+    if (roots.has(root)) return;
+    roots.add(root);
+    const style = document.createElement('style');
+    style.setAttribute(blockStyleAttribute, '');
+    style.textContent = blockDomStyles;
+    (root === document ? document.head || document.documentElement : root).append(style);
+    observer.observe(root === document ? document.body : root, {
+      childList: true, subtree: true, characterData: true, attributes: true,
+      attributeFilter: ['href', 'title', 'data-bvid', 'data-mid', 'data-uid', 'data-danmaku', 'data-uname'],
+    });
+  }
+
+  function addQuick(el, item) {
+    const fields = [
+      ['precise_uid', item.uid, '屏蔽用户'],
+      ['precise_video_bv', item.bv, '屏蔽视频'],
+      ['precise_liveRoomId', item.room, '屏蔽直播间'],
+      ['commentOn', item.kind === 'comment' && item.text.length <= 300 ? item.text.replace(/\n/g, ' ') : '', '屏蔽评论内容'],
+    ].filter(([, value]) => value);
+    const fingerprint = JSON.stringify(fields);
+    const previous = quick.get(el);
+    if (previous?.host === item.actionHost && previous.fingerprint === fingerprint && previous.control.isConnected) return;
+    previous?.control.remove();
+    quick.delete(el);
+    if (!fields.length) return;
+    const control = document.createElement('span');
+    control.setAttribute(blockShortcutAttribute, '');
+    for (const [key, value, label] of fields) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = label;
+      button.onclick = event => {
+        event.preventDefault();
+        event.stopPropagation();
+        if (!window.confirm(`添加屏蔽规则？\n${label} · ${value}`)) return;
+        try {
+          changeContentBlockRule(key, value);
+        } catch (error) {
+          window.alert(error.message);
+        }
+      };
+      control.append(button);
+    }
+    item.actionHost.append(control);
+    quick.set(el, { control, host: item.actionHost, fingerprint });
+  }
+
+  function restoreCommentText(node, entry) {
+    if (node.data === entry.after) node.data = entry.before;
+  }
+
+  function replaceCommentText(item, visited) {
+    if (!item.content || !replacementPattern) return;
+    const walker = document.createTreeWalker(item.content, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const previous = replacements.get(node);
+      const before = previous?.after === node.data ? previous.before : node.data;
+      const after = before.replace(replacementPattern, match => replacementMap.get(match));
+      if (after !== node.data) node.data = after;
+      if (before === after) replacements.delete(node);
+      else {
+        visited.add(node);
+        replacements.set(node, { before, after });
+      }
+    }
+  }
+
+  function scan() {
+    timer = null;
+    if (!page || !settings.enabled || !settings.pages[page] || isContentBlockPaused() || document.hidden) return;
+    const candidates = new Map();
+    function visit(root) {
+      watchRoot(root);
+      for (const [selector, read] of scanAdapters) {
+        for (const el of root.querySelectorAll(selector)) {
+          if (candidates.has(el) || el.closest('#bsm-root, #bsm-video-settings')) continue;
+          // Apply rules to the original comment before running local replacements.
+          const item = read(el);
+          if (item?.content && !el.data?.content?.message && replacements.size) {
+            const walker = document.createTreeWalker(item.content, NodeFilter.SHOW_TEXT);
+            let text = '';
+            for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+              const entry = replacements.get(node);
+              text += entry?.after === node.data ? entry.before : node.data;
+            }
+            item.text = text.trim();
+            item.commentLength = [...item.text].length;
+          }
+          if (item) candidates.set(el, item);
+        }
+      }
+      for (const el of root.querySelectorAll('bili-comments, bili-comment-thread-renderer, bili-comment-renderer, bili-comment-replies-renderer, bili-comment-reply-renderer')) {
+        if (el.shadowRoot) visit(el.shadowRoot);
+      }
+    }
+    visit(document);
+    const next = new Map();
+    const visitedText = new Set();
+    for (const [el, item] of candidates) {
+      const reason = matchBlockedContent(item, rules, settings.limits);
+      if (reason) {
+        const id = JSON.stringify([reason, item.bv, item.uid, item.title, item.text, item.room, item.liveTitle]);
+        el.setAttribute(blockHiddenAttribute, '');
+        if (settings.log && marked.get(el) !== id) logContentBlock(item, reason);
+        next.set(el, id);
+      }
+      if (!reason && item.kind === 'comment') replaceCommentText(item, visitedText);
+      if (!reason && settings.shortcuts && item.actionHost) addQuick(el, item);
+    }
+    for (const [node, entry] of replacements) {
+      if (visitedText.has(node)) continue;
+      restoreCommentText(node, entry);
+      replacements.delete(node);
+    }
+    const decorations = [];
+    if (settings.hideAds && page === 'home') decorations.push('.adcard, .desktop-download-tip');
+    if (settings.hideAds && page === 'live') decorations.push('#pay-note-panel-vm, .gift-control-panel .banner');
+    if (settings.hideHotSearch && ['home', 'search', 'dynamic'].includes(page)) {
+      decorations.push('.trending, .bili-dyn-trending, .trending-wrap');
+    }
+    for (const el of decorations.length ? document.querySelectorAll(decorations.join(',')) : []) {
+      el.setAttribute(blockHiddenAttribute, '');
+      next.set(el, 'decoration');
+    }
+    for (const el of marked.keys()) if (!next.has(el)) el.removeAttribute(blockHiddenAttribute);
+    marked.clear();
+    for (const [el, id] of next) marked.set(el, id);
+    for (const [el, entry] of quick) {
+      if (!el.isConnected || next.has(el) || !candidates.has(el) || !settings.shortcuts) {
+        entry.control.remove();
+        quick.delete(el);
+      }
+    }
+    if ([...roots].some(root => root !== document && !root.host.isConnected)) {
+      observer.disconnect();
+      for (const root of roots) {
+        if (root !== document && !root.host.isConnected) {
+          root.querySelector(`[${blockStyleAttribute}]`)?.remove();
+          roots.delete(root);
+        }
+      }
+      for (const root of roots) observer.observe(root === document ? document.body : root, {
+        childList: true, subtree: true, characterData: true, attributes: true,
+        attributeFilter: ['href', 'title', 'data-bvid', 'data-mid', 'data-uid', 'data-danmaku', 'data-uname'],
+      });
+    }
+  }
+
+  function refresh() {
+    settings = readContentBlock();
+    rules = compileBlockRules(settings.rules);
+    replacementMap = new Map(settings.replacements);
+    const words = [...replacementMap.keys()].filter(Boolean).map(word => word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+    replacementPattern = words.length ? new RegExp(words.join('|'), 'g') : null;
+    scanAdapters = blockDomAdapters.filter(([, , pages]) => !pages || pages.includes(page));
+    if (page && settings.pages[page] && settings.enabled && !isContentBlockPaused()
+      && (rules.length || Object.keys(settings.limits).length || settings.shortcuts || settings.hideAds || settings.hideHotSearch || settings.replacements.length)) {
+      watchRoot(document);
+      schedule();
+      return;
+    }
+    clearTimeout(timer);
+    timer = null;
+    observer.disconnect();
+    for (const root of roots) root.querySelector(`[${blockStyleAttribute}]`)?.remove();
+    roots.clear();
+    for (const el of marked.keys()) el.removeAttribute(blockHiddenAttribute);
+    marked.clear();
+    for (const { control } of quick.values()) control.remove();
+    quick.clear();
+    for (const [node, entry] of replacements) restoreCommentText(node, entry);
+    replacements.clear();
+  }
+
+  watchContentBlock(refresh);
+  watchRouteChanges(() => {
+    page = getContentBlockPage(location.href);
+    refresh();
+  });
+  document.addEventListener('visibilitychange', schedule);
+  // Comment components can attach a shadow root without altering their parent.
+  for (const event of ['bili-comment-renderer', 'bili-comment-reply-renderer', 'bili-comments']) {
+    window.customElements?.whenDefined(event).then(schedule);
+  }
+  refresh();
+}
+
+
+  // ==================== modules/content-block-response.js ====================
+function getBlockResponseRoute(href, page) {
+  const url = new URL(href);
+  if (url.protocol !== 'https:') return null;
+  if (url.hostname === 'api.live.bilibili.com') {
+    return page === 'live' && url.pathname === '/xlive/web-interface/v1/second/getList' ? 'live' : null;
+  }
+  if (url.hostname !== 'api.bilibili.com') return null;
+  if (page === 'home' && url.pathname === '/x/web-interface/wbi/index/top/feed/rcmd') return 'home';
+  if (page === 'search' && url.pathname === '/x/web-interface/wbi/search/type') {
+    const type = url.searchParams.get('search_type');
+    if (type === 'video' || type === 'live') return type === 'video' ? 'searchVideo' : 'searchLive';
+  }
+  if (['video', 'article', 'dynamic', 'space'].includes(page) && url.searchParams.has('oid')
+    && ['/x/v2/reply/wbi/main', '/x/v2/reply/main', '/x/v2/reply/reply'].includes(url.pathname)) return 'comment';
+  return null;
+}
+
+function blockResponseText(value) {
+  return typeof value === 'string' ? value.replace(/<\/?em(?:\s+[^>]*)?>/gi, '').trim() : '';
+}
+
+function blockResponseID(value) {
+  return typeof value === 'string' || typeof value === 'number' ? String(value) : undefined;
+}
+
+function blockResponseVideo(item) {
+  const duration = item.duration;
+  const plays = parseBlockMetric(item.stat?.view ?? item.play);
+  const likes = parseBlockMetric(item.stat?.like);
+  const danmaku = parseBlockMetric(item.stat?.danmaku ?? item.video_review);
+  const comments = parseBlockMetric(item.stat?.reply);
+  const pubdate = Number(item.pubdate);
+  const tagList = item.tag || item.tags;
+  return {
+    kind: 'video', title: blockResponseText(item.title), description: blockResponseText(item.description || item.desc),
+    bv: item.bvid, uid: blockResponseID(item.owner?.mid ?? item.mid),
+    name: blockResponseText(item.owner?.name ?? item.author ?? item.uname),
+    duration: typeof duration === 'number' ? duration : parseBlockMetric(duration, true),
+    plays, danmaku,
+    publishedAt: pubdate > 0 ? pubdate * 1000 : undefined,
+    likeRate: plays > 0 && Number.isFinite(likes) ? likes / plays * 100 : undefined,
+    interactionRate: plays > 0 && Number.isFinite(comments) && Number.isFinite(danmaku) ? (comments + danmaku) / plays * 100 : undefined,
+    tags: typeof tagList === 'string' ? tagList.split(',').map(tag => tag.trim()).filter(Boolean)
+      : Array.isArray(tagList) ? tagList.map(tag => typeof tag === 'string' ? tag : tag?.tag_name).filter(Boolean)
+      : [],
+  };
+}
+
+function blockResponseLive(item) {
+  const uid = blockResponseID(item.uid ?? item.up_id ?? item.anchor_id);
+  return {
+    kind: 'live', uid, liveUid: uid, room: blockResponseID(item.roomid ?? item.room_id),
+    liveTitle: blockResponseText(item.title), name: blockResponseText(item.uname ?? item.anchor_name),
+    partition: item.area_name,
+  };
+}
+
+function blockResponseComment(item) {
+  const member = item.member;
+  const text = typeof item.content?.message === 'string' ? item.content.message : '';
+  return {
+    kind: 'comment', text, commentLength: [...text].length, uid: blockResponseID(member?.mid),
+    name: member?.uname, level: parseBlockMetric(member?.is_senior_member === 1 ? 7 : member?.level_info?.current_level),
+    fanCard: member?.fans_detail?.medal_name, fanLevel: parseBlockMetric(member?.fans_detail?.level),
+    pendant: member?.pendant?.name, decoration: blockResponseID(member?.pendant?.pid),
+  };
+}
+
+function filterContentBlockResponse(payload, route, decide) {
+  if (payload?.code !== 0 || !payload.data || typeof payload.data !== 'object') return null;
+  const data = { ...payload.data };
+  let changed = false;
+  const filterList = (list, read, depth) => {
+    if (!Array.isArray(list)) return list;
+    return list.flatMap(entry => {
+      if (!entry || typeof entry !== 'object') return [entry];
+      if (decide(read(entry))) {
+        changed = true;
+        return [];
+      }
+      return depth && Array.isArray(entry.replies)
+        ? [{ ...entry, replies: filterList(entry.replies, read, depth - 1) }]
+        : [entry];
+    });
+  };
+  switch (route) {
+    case 'home': data.item = filterList(data.item, blockResponseVideo, 0); break;
+    case 'searchVideo': data.result = filterList(data.result, blockResponseVideo, 0); break;
+    case 'searchLive': data.result = filterList(data.result, blockResponseLive, 0); break;
+    case 'live': data.list = filterList(data.list, blockResponseLive, 0); break;
+    case 'comment':
+      for (const key of ['replies', 'top_replies']) data[key] = filterList(data[key], blockResponseComment, 3);
+      break;
+  }
+  return changed ? { ...payload, data } : null;
+}
+
+function startContentBlockResponse(watchRouteChanges, page = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window) {
+  const original = page.fetch;
+  if (typeof original !== 'function') return;
+  let installed = false;
+  let enabled = false;
+  let rules;
+  let settings;
+  let pageType;
+
+  async function contentBlockFetch(...args) {
+    const pending = Reflect.apply(original, this, args);
+    return pending.then(async response => {
+      if (!enabled || !response.ok) return response;
+      try {
+        const route = getBlockResponseRoute(response.url, pageType);
+        if (!route || !response.headers.get('content-type')?.includes('json')) return response;
+        const snapshot = settings;
+        const body = await response.clone().json();
+        if (!enabled || settings !== snapshot || route !== getBlockResponseRoute(response.url, pageType)) return response;
+        const filtered = filterContentBlockResponse(body, route, item => {
+          const reason = matchBlockedContent(item, rules, snapshot.limits);
+          if (reason && snapshot.log) logContentBlock(item, reason);
+          return reason;
+        });
+        if (!filtered) return response;
+        const headers = new page.Headers(response.headers);
+        headers.delete('content-length');
+        headers.delete('content-encoding');
+        const next = new page.Response(JSON.stringify(filtered), { status: response.status, statusText: response.statusText, headers });
+        for (const property of ['url', 'redirected', 'type']) {
+          Object.defineProperty(next, property, { value: response[property] });
+        }
+        return next;
+      } catch {
+        return response;
+      }
+    });
+  }
+
+  const refresh = () => {
+    pageType = getContentBlockPage(location.href);
+    settings = readContentBlock();
+    enabled = Boolean(settings.enabled && settings.responseFilter && settings.pages[pageType] && !isContentBlockPaused());
+    if (!enabled) {
+      if (installed && page.fetch === contentBlockFetch) page.fetch = original;
+      installed = false;
+      return;
+    }
+    rules = compileBlockRules(settings.rules);
+    if (installed || page.fetch !== original) return;
+    try {
+      page.fetch = contentBlockFetch;
+      installed = page.fetch === contentBlockFetch;
+    } catch {
+      // Some script managers isolate the page context. DOM filtering still applies.
+    }
+  };
+  watchContentBlock(refresh);
+  watchRouteChanges(refresh);
+  refresh();
+}
+
+
+  // ==================== ui/views/content-block-view.js ====================
+function mountContentBlockView(view, { setHeaderTabs, setHeaderStatus }) {
+  view.innerHTML = `
+    <div class="bsm-view-body bsm-content-block-body">
+      <section data-block-panel="rules">
+        <form class="bsm-section" data-rule-form>
+          <div class="bsm-form-grid">
+            <label>规则类型 <select class="bsm-select" data-rule-type>${BLOCK_RULE_TYPES.map(type =>
+              `<option value="${type.key}">${type.label}</option>`).join('')}</select></label>
+            <label>规则内容 <textarea class="bsm-input" rows="3" required data-rule-values placeholder="每行一条"></textarea></label>
+          </div>
+          <div class="bsm-content-block-actions">
+            <button class="bsm-btn bsm-btn-primary" type="submit">添加规则</button>
+            <button class="bsm-btn" type="button" data-add-import>导入 JSON</button>
+            <button class="bsm-btn" type="button" data-export>导出 JSON</button>
+            <input type="file" accept=".json,application/json" data-import-file hidden>
+          </div>
+        </form>
+        <section class="bsm-section" data-import-section hidden>
+          <label>规则 JSON <textarea class="bsm-input" rows="4" data-import-json></textarea></label>
+          <div class="bsm-content-block-actions">
+            <button class="bsm-btn" type="button" data-preview>预览导入</button>
+            <button class="bsm-btn bsm-btn-primary" type="button" data-append hidden>追加规则</button>
+            <button class="bsm-btn bsm-btn-danger" type="button" data-overwrite hidden>覆盖导入类型</button>
+          </div>
+          <p class="bsm-content-block-status" data-import-status role="status"></p>
+        </section>
+        <section class="bsm-section">
+          <div class="bsm-content-block-actions">
+            <input type="search" class="bsm-input" placeholder="搜索规则" aria-label="搜索规则" data-rule-search>
+            <select class="bsm-select" aria-label="筛选规则类型" data-rule-filter>
+              <option value="">全部类型</option>
+              ${BLOCK_RULE_TYPES.map(type => `<option value="${type.key}">${type.label}</option>`).join('')}
+            </select>
+            <button class="bsm-btn bsm-btn-danger" type="button" data-remove-selected disabled>删除所选</button>
+          </div>
+          <p class="bsm-content-block-status" data-rule-status role="status"></p>
+          <div class="bsm-content-block-list" data-rule-list></div>
+          <button class="bsm-btn" type="button" data-more-rules hidden>显示更多</button>
+        </section>
+      </section>
+      <section data-block-panel="limits" hidden>
+        <form class="bsm-section" data-limit-form>
+          <p class="bsm-content-block-status">留空表示不限。页面提供数值时应用过滤条件。</p>
+          <div class="bsm-content-block-limits">
+            ${BLOCK_METRICS.map(({ label, min, max, step = 1 }) => `
+              <fieldset>
+                <legend>${label}</legend>
+                <label>最小值 <input type="number" min="0" step="${step}" class="bsm-input" name="${min}"></label>
+                <label>最大值 <input type="number" min="0" step="${step}" class="bsm-input" name="${max}"></label>
+              </fieldset>`).join('')}
+          </div>
+          <div class="bsm-content-block-limits">
+            <fieldset>
+              <legend>隐藏指定投稿日期内的视频</legend>
+              <label>起始日 <input type="date" class="bsm-input" data-published-from></label>
+              <label>截止日 <input type="date" class="bsm-input" data-published-until></label>
+            </fieldset>
+          </div>
+          <button class="bsm-btn bsm-btn-primary" type="submit">保存过滤条件</button>
+          <p class="bsm-content-block-status" data-limit-status role="status"></p>
+        </form>
+        <form class="bsm-section" data-replace-form>
+          <label>评论文字替换 <textarea class="bsm-input" rows="4" data-replacements placeholder="每行一条，例如 旧文字 => 新文字"></textarea></label>
+          <button class="bsm-btn" type="submit">保存替换</button>
+          <p class="bsm-content-block-status" data-replace-status role="status"></p>
+        </form>
+      </section>
+      <section data-block-panel="pages" hidden>
+        <div class="bsm-section bsm-content-block-switches" data-block-settings>
+          <label class="bsm-switch-row">启用内容屏蔽 <input type="checkbox" name="enabled"></label>
+          <label class="bsm-switch-row">显示条目快捷屏蔽按钮 <input type="checkbox" name="shortcuts"></label>
+          <label class="bsm-switch-row">隐藏首页广告卡片和直播推广区域 <input type="checkbox" name="hideAds"></label>
+          <label class="bsm-switch-row">隐藏热搜列表 <input type="checkbox" name="hideHotSearch"></label>
+          <label class="bsm-switch-row">过滤首页、搜索、评论及直播列表的接口结果（实验） <input type="checkbox" name="responseFilter"></label>
+          <label class="bsm-switch-row">记录当前标签页的屏蔽命中 <input type="checkbox" name="log"></label>
+        </div>
+        <div class="bsm-section bsm-content-block-switches" data-block-pages>
+          ${Object.entries(BLOCK_PAGES).map(([key, label]) => `
+            <label class="bsm-switch-row">${label} <input type="checkbox" name="${key}"></label>`).join('')}
+        </div>
+      </section>
+      <section data-block-panel="log" hidden>
+        <div class="bsm-section">
+          <div class="bsm-content-block-actions">
+            <button type="button" class="bsm-btn" data-refresh-log>刷新记录</button>
+            <button type="button" class="bsm-btn" data-clear-log>清空记录</button>
+          </div>
+          <p class="bsm-content-block-status">查看当前标签页最近 100 条规则命中。</p>
+          <div class="bsm-content-block-list" data-block-log></div>
+        </div>
+      </section>
+    </div>`;
+  const find = selector => view.querySelector(selector);
+  const ruleType = find('[data-rule-type]');
+  const ruleValues = find('[data-rule-values]');
+  const search = find('[data-rule-search]');
+  const filter = find('[data-rule-filter]');
+  const ruleList = find('[data-rule-list]');
+  const ruleStatus = find('[data-rule-status]');
+  const importStatus = find('[data-import-status]');
+  const importJson = find('[data-import-json]');
+  const append = find('[data-append]');
+  const overwrite = find('[data-overwrite]');
+  const limitForm = find('[data-limit-form]');
+  const publishedFrom = find('[data-published-from]');
+  const publishedUntil = find('[data-published-until]');
+  const replacementInput = find('[data-replacements]');
+  const selected = new Map();
+  let importPlan;
+  let visible = 100;
+
+  function renderLog() {
+    const entries = getContentBlockLog();
+    find('[data-block-log]').innerHTML = entries.length ? entries.map(entry => `
+      <div class="bsm-content-block-row">
+        <span>${escapeHTML(entry.subject || '页面条目')}</span>
+        <small>${escapeHTML(entry.label)} · ${escapeHTML(String(entry.reason))} · ${new Date(entry.time).toLocaleTimeString()}</small>
+      </div>`).join('') : '当前标签页暂无命中记录';
+  }
+
+  const tabs = createSegmentedTabs({
+    ariaLabel: '内容屏蔽选项',
+    tabs: [
+      { id: 'rules', label: '规则' }, { id: 'limits', label: '过滤条件' },
+      { id: 'pages', label: '页面设置' }, { id: 'log', label: '屏蔽记录' },
+    ],
+    onChange(id) {
+      for (const panel of view.querySelectorAll('[data-block-panel]')) panel.hidden = panel.dataset.blockPanel !== id;
+      if (id === 'log') renderLog();
+    },
+  });
+  setHeaderTabs(tabs.el);
+
+  function renderRules() {
+    const { rules } = readContentBlock();
+    const keyword = search.value.trim().toLowerCase();
+    const entries = BLOCK_RULE_TYPES.flatMap(type => (rules[type.key] || []).map(value => {
+      const text = Array.isArray(value) ? value.join(' + ') : value;
+      return { type, value, text, id: JSON.stringify([type.key, value]) };
+    }));
+    const ids = new Set(entries.map(row => row.id));
+    for (const id of selected.keys()) if (!ids.has(id)) selected.delete(id);
+    const matches = entries.filter(({ type, text }) => (!filter.value || type.key === filter.value)
+      && (!keyword || text.toLowerCase().includes(keyword) || type.label.includes(keyword)));
+    ruleStatus.textContent = `共 ${entries.length} 条 · 匹配 ${matches.length} 条 · 已选 ${selected.size} 条`;
+    setHeaderStatus(`${entries.length} 条规则`);
+    find('[data-remove-selected]').disabled = !selected.size;
+    find('[data-more-rules]').hidden = matches.length <= visible;
+    ruleList.replaceChildren();
+    if (!matches.length) {
+      ruleList.textContent = entries.length ? '没有匹配的规则' : '添加关键词、UID 或 BV 号开始屏蔽';
+      return;
+    }
+    for (const { type, value, text, id } of matches.slice(0, visible)) {
+      const row = document.createElement('label');
+      row.className = 'bsm-content-block-row';
+      const check = document.createElement('input');
+      check.type = 'checkbox';
+      check.checked = selected.has(id);
+      check.onchange = () => {
+        if (check.checked) selected.set(id, { key: type.key, value });
+        else selected.delete(id);
+        ruleStatus.textContent = `共 ${entries.length} 条 · 匹配 ${matches.length} 条 · 已选 ${selected.size} 条`;
+        find('[data-remove-selected]').disabled = !selected.size;
+      };
+      const label = document.createElement('span');
+      label.textContent = text;
+      const detail = document.createElement('small');
+      detail.textContent = type.label;
+      row.append(check, label, detail);
+      ruleList.append(row);
+    }
+  }
+
+  function renderSettings() {
+    const settings = readContentBlock();
+    for (const input of view.querySelectorAll('[data-block-settings] input')) input.checked = settings[input.name];
+    for (const input of view.querySelectorAll('[data-block-pages] input')) input.checked = settings.pages[input.name];
+    for (const input of limitForm.querySelectorAll('input[name]')) input.value = settings.limits[input.name] ?? '';
+    const localDate = time => {
+      if (!Number.isFinite(time)) return '';
+      const date = new Date(time);
+      return [date.getFullYear(), date.getMonth() + 1, date.getDate()].map(part => String(part).padStart(2, '0')).join('-');
+    };
+    publishedFrom.value = localDate(settings.limits.blockPublishedFrom);
+    publishedUntil.value = localDate(settings.limits.blockPublishedUntil - 1);
+    replacementInput.value = settings.replacements.map(([from, to]) => `${from} => ${to}`).join('\n');
+  }
+
+  function resetPreview() {
+    importPlan = null;
+    append.hidden = overwrite.hidden = true;
+    importStatus.textContent = '';
+  }
+
+  ruleType.onchange = () => {
+    const type = BLOCK_RULE_TYPES.find(entry => entry.key === ruleType.value);
+    ruleValues.placeholder = type.mode === 'combination' ? '每行一组，标签用逗号分隔' : '每行一条';
+  };
+  find('[data-rule-form]').onsubmit = event => {
+    event.preventDefault();
+    const type = BLOCK_RULE_TYPES.find(entry => entry.key === ruleType.value);
+    const lines = ruleValues.value.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+    const values = type.mode === 'combination' ? lines.map(line => line.split(/[,，]/)) : lines;
+    try {
+      const plan = parseBlockRuleImport(JSON.stringify({ [type.key]: values }));
+      if (!plan.count || plan.invalid) throw new Error(`检查输入格式，无效规则 ${plan.invalid} 条`);
+      const { rules } = readContentBlock();
+      const next = mergeBlockRuleImport(rules, plan.rules, false);
+      const added = next[type.key].length - (rules[type.key]?.length || 0);
+      if (added) updateContentBlock({ rules: next });
+      ruleValues.value = '';
+      showToast(added ? `已添加 ${added} 条规则` : '规则已存在');
+    } catch (error) {
+      showToast(error.message, 'error');
+    }
+  };
+  search.oninput = filter.onchange = () => { visible = 100; renderRules(); };
+  find('[data-more-rules]').onclick = () => { visible += 100; renderRules(); };
+  find('[data-remove-selected]').onclick = () => {
+    const { rules } = readContentBlock();
+    const next = Object.fromEntries(Object.entries(rules).map(([key, values]) => [
+      key, values.filter(value => !selected.has(JSON.stringify([key, value]))),
+    ]));
+    selected.clear();
+    updateContentBlock({ rules: next });
+    showToast('已删除所选规则');
+  };
+  find('[data-export]').onclick = () => {
+    downloadTextFile('bilibili-content-block-rules.json', JSON.stringify(readContentBlock().rules, null, 2), 'application/json;charset=utf-8');
+  };
+  find('[data-add-import]').onclick = () => {
+    const section = find('[data-import-section]');
+    section.hidden = !section.hidden;
+    if (!section.hidden) importJson.focus();
+  };
+  const file = find('[data-import-file]');
+  const fileButton = document.createElement('button');
+  fileButton.type = 'button';
+  fileButton.className = 'bsm-btn';
+  fileButton.textContent = '选择文件';
+  fileButton.onclick = () => file.click();
+  find('[data-preview]').before(fileButton);
+  file.onchange = async () => {
+    const input = file.files?.[0];
+    file.value = '';
+    if (!input) return;
+    resetPreview();
+    try {
+      if (input.size > 2 * 1024 * 1024) throw new Error('规则文件超过 2 MiB');
+      importJson.value = await input.text();
+      find('[data-preview]').click();
+    } catch (error) {
+      importStatus.textContent = error.message;
+    }
+  };
+  importJson.oninput = resetPreview;
+  find('[data-preview]').onclick = () => {
+    resetPreview();
+    try {
+      importPlan = parseBlockRuleImport(importJson.value);
+      const { rules } = readContentBlock();
+      const merged = mergeBlockRuleImport(rules, importPlan.rules, false);
+      const added = Object.keys(importPlan.rules).reduce((sum, key) => sum + merged[key].length - (rules[key]?.length || 0), 0);
+      const skipped = importPlan.ignored.length ? ` · 未识别类型 ${importPlan.ignored.join('、')}` : '';
+      importStatus.textContent = `可导入 ${importPlan.count} 条 · 追加新增 ${added} 条 · 重复 ${importPlan.duplicates + importPlan.count - added} 条 · 无效 ${importPlan.invalid} 条${skipped}`;
+      append.hidden = overwrite.hidden = !importPlan.count;
+    } catch (error) {
+      importStatus.textContent = error.message;
+    }
+  };
+  function applyImport(replace) {
+    if (!importPlan?.count) return;
+    if (replace && !window.confirm('覆盖文件中包含的规则类型？其他类型的规则会保留。')) return;
+    try {
+      const next = mergeBlockRuleImport(readContentBlock().rules, importPlan.rules, replace);
+      updateContentBlock({ rules: next });
+      resetPreview();
+      importStatus.textContent = '已导入规则';
+    } catch (error) {
+      importStatus.textContent = error.message;
+    }
+  }
+  append.onclick = () => applyImport(false);
+  overwrite.onclick = () => applyImport(true);
+  limitForm.onsubmit = event => {
+    event.preventDefault();
+    const limits = {};
+    const status = find('[data-limit-status]');
+    for (const input of limitForm.querySelectorAll('input[name]')) if (input.value !== '') limits[input.name] = input.valueAsNumber;
+    if (publishedFrom.value || publishedUntil.value) {
+      const first = new Date(`${publishedFrom.value}T00:00:00`);
+      const last = new Date(`${publishedUntil.value}T00:00:00`);
+      if (!Number.isFinite(+first) || !Number.isFinite(+last) || first > last) {
+        status.textContent = '请选择有效的起始日和截止日';
+        return;
+      }
+      last.setDate(last.getDate() + 1);
+      limits.blockPublishedFrom = +first;
+      limits.blockPublishedUntil = +last;
+    }
+    for (const { min, max, label } of BLOCK_METRICS) {
+      if (limits[min] > limits[max]) {
+        status.textContent = `${label}的最小值不能大于最大值`;
+        return;
+      }
+    }
+    updateContentBlock({ limits });
+    status.textContent = '已保存过滤条件';
+  };
+  find('[data-replace-form]').onsubmit = event => {
+    event.preventDefault();
+    const rows = replacementInput.value.split(/\r?\n/).filter(line => line.trim());
+    const replacements = rows.map(row => {
+      const split = row.indexOf('=>');
+      return split === -1 ? ['', ''] : [row.slice(0, split).trim(), row.slice(split + 2).trim()];
+    });
+    const status = find('[data-replace-status]');
+    if (replacements.length > 100 || replacements.some(([from, to]) => !from || from.length > 200 || to.length > 200)) {
+      status.textContent = '请使用「原文字 => 替换文字」，最多 100 条，每段不超过 200 字。';
+      return;
+    }
+    updateContentBlock({ replacements });
+    status.textContent = '已保存替换';
+  };
+  find('[data-block-settings]').onchange = ({ target }) => updateContentBlock({ [target.name]: target.checked });
+  find('[data-block-pages]').onchange = ({ target }) => {
+    updateContentBlock({ pages: { ...readContentBlock().pages, [target.name]: target.checked } });
+  };
+  find('[data-refresh-log]').onclick = renderLog;
+  find('[data-clear-log]').onclick = () => { clearContentBlockLog(); renderLog(); };
+  watchContentBlock(() => { renderRules(); renderSettings(); });
+  return {
+    onOpen() { renderRules(); renderSettings(); if (tabs.getActive() === 'log') renderLog(); },
+    focusSearch() { tabs.setActive('rules'); search.focus(); },
+  };
+}
+
+function mountVideoBlockPanel(view, openRules) {
+  view.innerHTML = `
+    <div class="bsm-video-actions">
+      <button class="bsm-btn bsm-btn-sm" type="button" data-block-video>屏蔽此视频</button>
+      <button class="bsm-btn bsm-btn-sm" type="button" data-block-author>屏蔽此 UP 主</button>
+      <button class="bsm-btn bsm-btn-sm" type="button" data-block-pause>暂停本页过滤</button>
+      <button class="bsm-btn bsm-btn-sm" type="button" data-block-manage>管理规则</button>
+    </div>
+    <p class="bsm-video-note" role="status" data-block-status></p>
+    <button class="bsm-btn bsm-btn-sm" type="button" data-block-undo hidden>撤销添加</button>`;
+  const find = selector => view.querySelector(selector);
+  const video = find('[data-block-video]');
+  const author = find('[data-block-author]');
+  const pause = find('[data-block-pause]');
+  const undo = find('[data-block-undo]');
+  const status = find('[data-block-status]');
+  let lastAdded;
+  let route;
+
+  function sync() {
+    if (route !== location.href) {
+      route = location.href;
+      status.textContent = '';
+      lastAdded = null;
+      undo.hidden = true;
+    }
+    const ids = getBlockCurrentVideo();
+    video.hidden = !ids.bv;
+    author.hidden = !ids.uid;
+    pause.textContent = isContentBlockPaused() ? '恢复本页过滤' : '暂停本页过滤';
+  }
+  function add(key, value) {
+    if (!value) { sync(); return; }
+    try {
+      const added = changeContentBlockRule(key, value);
+      status.textContent = added ? `已添加本地屏蔽规则 · ${value}` : '这条规则已存在';
+      if (added) lastAdded = [key, value];
+      undo.hidden = !lastAdded;
+    } catch (error) {
+      status.textContent = error.message;
+    }
+  }
+  video.onclick = () => add('precise_video_bv', getBlockCurrentVideo().bv);
+  author.onclick = () => add('precise_uid', getBlockCurrentVideo().uid);
+  pause.onclick = () => { toggleContentBlockPause(); sync(); };
+  find('[data-block-manage]').onclick = openRules;
+  undo.onclick = () => {
+    if (!lastAdded) return;
+    const removed = changeContentBlockRule(...lastAdded, true);
+    status.textContent = removed ? '已撤销添加' : '规则已移除';
+    lastAdded = null;
+    undo.hidden = true;
+  };
+  watchContentBlock(sync);
+  return sync;
+}
+
+
+  // ==================== ui/floating-dock.js ====================
+const DOCK_PREF = 'floatingToolsPlacement';
+const DOCK_GAP = 8;
+const DOCK_SNAP = 36;
+const DOCK_DEFAULT = { side: 'left', x: 0, y: 0.56 };
+const dockChanges = new EventTarget();
+let watchesRemoteDock = false;
+
+function saveDockPlacement(placement) {
+  uiPrefsStore.set(DOCK_PREF, placement);
+  dockChanges.dispatchEvent(new Event('change'));
+}
+
+function resetFloatingDock() {
+  saveDockPlacement({ ...DOCK_DEFAULT });
+}
+
+function matchesFloatingPage({ protocol, hostname, pathname }, pattern) {
+  const [scheme, page] = pattern.split('://');
+  if (scheme !== '*' && protocol !== scheme + ':') return false;
+  const location = hostname + pathname;
+  return page.endsWith('*') ? location.startsWith(page.slice(0, -1)) : location === page;
+}
+
+function getFloatingToolForPage(href) {
+  const url = new URL(href);
+  const { hostname, pathname } = url;
+  if (!['http:', 'https:'].includes(url.protocol) || CONTENT_BLOCK_EXCLUDES.some(pattern => matchesFloatingPage(url, pattern))) return null;
+  if (hostname === 'space.bilibili.com') return 'space';
+  if (getBsmVideoPath(hostname, pathname) || getDownloadRoute(href)) return 'video';
+  if (getIpLocationRoute(hostname, pathname) || CONTENT_BLOCK_MATCHES.some(pattern => matchesFloatingPage(url, pattern))) return 'block';
+  return null;
+}
+
+function clampDock(value, min, max) {
+  return Math.min(Math.max(value, min), Math.max(min, max));
+}
+
+function resolveDockPlacement(saved) {
+  const side = [null, 'left', 'right'].includes(saved?.side) ? saved.side : DOCK_DEFAULT.side;
+  const x = side === 'left' ? 0 : side === 'right' ? 1
+    : Number.isFinite(saved?.x) ? clampDock(saved.x, 0, 1) : 0.5;
+  const y = Number.isFinite(saved?.y) ? clampDock(saved.y, 0, 1) : DOCK_DEFAULT.y;
+  return { side, x, y };
+}
+
+function getDockDropPlacement(center, viewport, snap = true) {
+  const x = center.x / viewport.width;
+  const y = center.y / viewport.height;
+  const side = !snap ? null : center.x <= DOCK_SNAP ? 'left'
+    : center.x >= viewport.width - DOCK_SNAP ? 'right' : null;
+  return resolveDockPlacement({ side, x, y });
+}
+
+function fitDockRect(center, size, viewport) {
+  return {
+    left: clampDock(center.x - size.width / 2, DOCK_GAP, viewport.width - size.width - DOCK_GAP),
+    top: clampDock(center.y - size.height / 2, DOCK_GAP, viewport.height - size.height - DOCK_GAP),
+    ...size,
+  };
+}
+
+function getDockButtonRect(placement, size, viewport) {
+  const box = fitDockRect({ x: placement.x * viewport.width, y: placement.y * viewport.height }, size, viewport);
+  if (placement.side) {
+    box.left = placement.side === 'left' ? 0 : viewport.width - size.width;
+  }
+  return box;
+}
+
+function getDockPanelRect(placement, anchor, size, viewport) {
+  let x = placement.x * viewport.width;
+  if (placement.side === 'left') x = anchor.left + anchor.width + DOCK_GAP + size.width / 2;
+  if (placement.side === 'right') x = anchor.left - DOCK_GAP - size.width / 2;
+  return fitDockRect({ x, y: placement.y * viewport.height }, size, viewport);
+}
+
+function getDockViewport() {
+  return {
+    width: document.documentElement.clientWidth || window.innerWidth,
+    height: document.documentElement.clientHeight || window.innerHeight,
+  };
+}
+
+function dockElementSize(element) {
+  return { width: element.offsetWidth, height: element.offsetHeight };
+}
+
+function positionDockElement(element, rect) {
+  element.style.left = `${rect.left}px`;
+  element.style.top = `${rect.top}px`;
+}
+
+function bindDockDrag(handle, surface, onMove, onDrop, onCancel) {
+  let drag;
+  let ignoreClick = false;
+  handle.addEventListener('pointerdown', event => {
+    if (drag || !event.isPrimary || event.button !== 0) return;
+    const box = surface.getBoundingClientRect();
+    ignoreClick = false;
+    drag = {
+      id: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      center: { x: box.left + box.width / 2, y: box.top + box.height / 2 },
+      active: false,
+    };
+    handle.setPointerCapture(event.pointerId);
+  });
+  const displacement = event => ({ x: event.clientX - drag.startX, y: event.clientY - drag.startY });
+  handle.addEventListener('pointermove', event => {
+    if (drag?.id !== event.pointerId) return;
+    const delta = displacement(event);
+    if (!drag.active && Math.hypot(delta.x, delta.y) < 5) return;
+    drag.active = true;
+    ignoreClick = true;
+    onMove(drag.center, delta);
+  });
+  handle.addEventListener('pointerup', event => {
+    if (drag?.id !== event.pointerId) return;
+    const delta = displacement(event);
+    const { center, active } = drag;
+    drag = null;
+    if (active) onDrop(center, delta);
+  });
+  const cancel = event => {
+    if (drag?.id !== event.pointerId) return;
+    const active = drag.active;
+    drag = null;
+    if (active) onCancel();
+  };
+  handle.addEventListener('pointercancel', cancel);
+  handle.addEventListener('lostpointercapture', cancel);
+  handle.addEventListener('click', event => {
+    if (!ignoreClick || event.detail === 0) return;
+    ignoreClick = false;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }, true);
+}
+
+function createFloatingDock({ launcher, rail = launcher, panel, grip, isOpen, onDock }) {
+  let placement = resolveDockPlacement(uiPrefsStore.get(DOCK_PREF));
+  let preview;
+
+  function layout() {
+    const current = preview || placement;
+    const viewport = getDockViewport();
+    launcher.dataset.dockSide = current.side || 'free';
+    if (rail !== launcher) rail.dataset.dockSide = launcher.dataset.dockSide;
+    let size = dockElementSize(rail);
+    if (!size.width) size = { width: 26, height: 46 };
+    const anchor = getDockButtonRect(current, size, viewport);
+    positionDockElement(rail, anchor);
+    if (isOpen()) positionDockElement(panel, getDockPanelRect(current, anchor, dockElementSize(panel), viewport));
+  }
+
+  function refresh() {
+    preview = null;
+    placement = resolveDockPlacement(uiPrefsStore.get(DOCK_PREF));
+    layout();
+  }
+
+  function commit(next) {
+    saveDockPlacement(next);
+    if (next.side && isOpen()) onDock();
+  }
+
+  function onMove(center, delta) {
+    preview = getDockDropPlacement({ x: center.x + delta.x, y: center.y + delta.y }, getDockViewport(), false);
+    layout();
+  }
+
+  function onDropButton(center, delta) {
+    commit(getDockDropPlacement({ x: center.x + delta.x, y: center.y + delta.y }, getDockViewport()));
+  }
+
+  function onDropPanel(center, delta) {
+    const viewport = getDockViewport();
+    const x = center.x + delta.x;
+    const y = center.y + delta.y;
+    const { width, height } = dockElementSize(panel);
+    const box = fitDockRect({ x, y }, { width, height }, viewport);
+    let side = null;
+    if (delta.x < -DOCK_SNAP && x - width / 2 <= DOCK_SNAP) side = 'left';
+    if (delta.x > DOCK_SNAP && x + width / 2 >= viewport.width - DOCK_SNAP) side = 'right';
+    commit(resolveDockPlacement({
+      side,
+      x: (box.left + width / 2) / viewport.width,
+      y: (box.top + height / 2) / viewport.height,
+    }));
+  }
+
+  function bindMovementKeys(handle, surface, drop) {
+    handle.addEventListener('keydown', event => {
+      const movement = {
+        ArrowLeft: { x: -24, y: 0 }, ArrowRight: { x: 24, y: 0 },
+        ArrowUp: { x: 0, y: -24 }, ArrowDown: { x: 0, y: 24 },
+      }[event.key];
+      if (!movement && !['Home', 'End'].includes(event.key)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.key === 'Home' || event.key === 'End') {
+        commit(resolveDockPlacement({ side: event.key === 'Home' ? 'left' : 'right', y: placement.y }));
+        return;
+      }
+      if (placement.side && handle === launcher && movement.x === 0) {
+        commit(resolveDockPlacement({ ...placement, y: placement.y + movement.y / getDockViewport().height }));
+        return;
+      }
+      const box = surface.getBoundingClientRect();
+      const center = { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+      if (handle === launcher && placement.side) {
+        movement.x *= 2;
+      }
+      drop(center, movement);
+    });
+  }
+
+  bindDockDrag(launcher, rail, onMove, onDropButton, refresh);
+  bindDockDrag(grip, panel, onMove, onDropPanel, refresh);
+  bindMovementKeys(launcher, rail, onDropButton);
+  bindMovementKeys(grip, panel, onDropPanel);
+  dockChanges.addEventListener('change', refresh);
+  if (!watchesRemoteDock && typeof GM_addValueChangeListener === 'function') {
+    watchesRemoteDock = true;
+    GM_addValueChangeListener(UI_PREFS_KEY, (_key, oldValue, newValue, remote) => {
+      if (remote && JSON.stringify(oldValue?.[DOCK_PREF]) !== JSON.stringify(newValue?.[DOCK_PREF])) {
+        dockChanges.dispatchEvent(new Event('change'));
+      }
+    });
+  }
+  window.addEventListener('resize', layout, { passive: true });
+  if (typeof ResizeObserver === 'function') {
+    const observer = new ResizeObserver(layout);
+    observer.observe(rail);
+    observer.observe(panel);
+  }
+  layout();
+  return { refresh };
 }
 
 
   // ==================== ui/shell.js ====================
-const WORKBENCH_TAB_IDS = ['favorites', 'follow', 'fix', 'settings'];
+const WORKBENCH_TAB_IDS = ['favorites', 'follow', 'fix', 'block', 'settings'];
 
 function resolveWorkbenchTab(key, fallback = 'favorites') {
   if (WORKBENCH_TAB_IDS.includes(key)) return key;
@@ -13715,25 +15544,26 @@ function resolveDefaultTabForRoute(pathname = typeof location !== 'undefined' ? 
   return null;
 }
 
-function isEditableKeyboardTarget(target) {
-  if (!target || typeof target !== 'object') return false;
-  if (target.isContentEditable) return true;
-  const tag = String(target.tagName || '').toUpperCase();
-  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
-}
-
-function createWorkbench() {
+function createWorkbench({ blockOnly = false, hideLauncher = false } = {}) {
   injectBsmStyles();
+  const name = blockOnly ? '内容屏蔽' : '空间管理器';
   const root = document.createElement('div');
   root.id = 'bsm-root';
   root.className = 'bsm-root';
   root.innerHTML = `
-    <button type="button" class="bsm-back-to-top" title="回到顶部" aria-label="回到顶部" hidden>↑ 顶部</button>
-    <button type="button" class="bsm-launcher" title="打开空间管理器 (Alt+M)">${ICONS.logo} 空间管理器</button>
-    <div class="bsm-backdrop" inert>
-      <div class="bsm-shell" role="dialog" aria-modal="true" aria-labelledby="bsm-view-title">
-        <nav class="bsm-sidebar" aria-label="空间管理器">
-          <div class="bsm-brand"><span class="bsm-brand-icon">${ICONS.logo}</span><span class="bsm-brand-title">空间管理器</span></div>
+    <div class="bsm-dock-rail" data-bsm-dock-rail>
+      <button type="button" class="bsm-launcher bsm-dock-launcher"
+        aria-label="打开${name}" aria-expanded="false" aria-controls="bsm-workbench"
+        title="打开${name}（Alt+M） · 拖动可贴边收起">
+        ${ICONS.logo}<span class="bsm-dock-label">${name}</span>
+      </button>
+      <button type="button" class="bsm-back-to-top bsm-dock-action" title="回到顶部" aria-label="回到顶部" hidden>↑</button>
+    </div>
+    <div class="bsm-backdrop bsm-floating-backdrop" inert>
+      <div class="bsm-shell bsm-floating-workbench ${blockOnly ? 'bsm-floating-block' : 'bsm-floating-space'}" id="bsm-workbench"
+        role="dialog" aria-labelledby="bsm-view-title">
+        <nav class="bsm-sidebar" aria-label="${name}" ${blockOnly ? 'hidden' : ''}>
+          <div class="bsm-brand"><span class="bsm-brand-icon">${ICONS.logo}</span><span class="bsm-brand-title">${name}</span></div>
           <div class="bsm-sidebar-footer">
             <span>v${BSM_VERSION}</span>
             <span class="bsm-kbd-hint">/ 搜索 · Ctrl+A 全选 · Esc 返回</span>
@@ -13742,13 +15572,14 @@ function createWorkbench() {
         <main class="bsm-main">
           <header class="bsm-topbar">
             <div class="bsm-topbar-left">
+              <button type="button" class="bsm-dock-grip" aria-label="移动${name}面板" title="拖动面板或使用方向键 · Home / End 贴边"></button>
               <h2 class="bsm-topbar-title" id="bsm-view-title"></h2>
               <div class="bsm-topbar-tabs" data-topbar-tabs hidden></div>
               <div class="bsm-topbar-status" data-topbar-status></div>
             </div>
             <div class="bsm-topbar-right">
               <div class="bsm-topbar-actions" data-topbar-actions></div>
-              <button type="button" class="bsm-btn bsm-btn-ghost bsm-btn-sm" data-close aria-label="关闭工作台">${ICONS.close}</button>
+              ${floatingPanelActions(name)}
             </div>
           </header>
           <div class="bsm-view-container"></div>
@@ -13759,15 +15590,27 @@ function createWorkbench() {
 
   const backToTop = root.querySelector('.bsm-back-to-top');
   const launcher = root.querySelector('.bsm-launcher');
+  const rail = root.querySelector('[data-bsm-dock-rail]');
+  rail.hidden = hideLauncher;
   const backdrop = root.querySelector('.bsm-backdrop');
+  const shell = root.querySelector('.bsm-shell');
   const sidebar = root.querySelector('nav');
   const title = root.querySelector('h2');
   const topbarTabs = root.querySelector('[data-topbar-tabs]');
   const topbarStatus = root.querySelector('[data-topbar-status]');
   const topbarActions = root.querySelector('[data-topbar-actions]');
   const content = root.querySelector('.bsm-view-container');
-  const closeButton = root.querySelector('[data-close]');
-  const applyTheme = bindBsmTheme(root);
+  const closeButton = root.querySelector('[data-panel-close]');
+  const settingsButton = root.querySelector('[data-panel-settings]');
+  const dock = createFloatingDock({
+    launcher,
+    rail,
+    panel: shell,
+    grip: root.querySelector('.bsm-dock-grip'),
+    isOpen: () => !backdrop.inert,
+    onDock: close,
+  });
+  bindBsmTheme(root);
   const getOwner = async () => {
     const mid = await getSelfMid();
     if (!mid) throw new Error('无法读取登录用户，请登录 B 站后刷新页面');
@@ -13777,14 +15620,17 @@ function createWorkbench() {
     ['favorites', '收藏管理', 'star', mountFavManagerView],
     ['follow', '关注管理', 'users', mountFollowView],
     ['fix', '失效修复', 'wrench', mountFavFixView],
-    ['settings', '设置', 'settings', mountSettingsView],
-  ];
+    ['block', '内容屏蔽', 'filter', mountContentBlockView],
+    ['settings', '设置', 'settings', blockOnly ? mountCompactSettingsView : mountSettingsView],
+  ].filter(([id]) => !blockOnly || id === 'block' || id === 'settings');
   const panels = new Map();
   const panelHooks = new Map();
   const headerTabNodes = new Map();
   const headerActionNodes = new Map();
   const headerStatusText = new Map();
   let active = resolveWorkbenchTab(uiPrefsStore.get('lastTab', 'favorites'));
+  let lastTool = blockOnly ? 'block' : active === 'settings' ? 'favorites' : active;
+  let returnFocus;
 
   function syncHeaderBusy() {
     const busy = Boolean(panels.get(active)?.dataset.busy);
@@ -13816,7 +15662,7 @@ function createWorkbench() {
   }
 
   function open(key = null, options = null) {
-    const resolvedKey = key || resolveDefaultTabForRoute() || uiPrefsStore.get('lastTab', active) || active;
+    const resolvedKey = key || (blockOnly ? 'block' : resolveDefaultTabForRoute() || lastTool);
     const tab = tabs.find(([id]) => id === resolvedKey);
     if (!tab) return open('favorites');
     const [, label, , mount] = tab;
@@ -13824,8 +15670,15 @@ function createWorkbench() {
     closeOpenDropdowns();
     backdrop.inert = false;
     backdrop.classList.add('open');
+    launcher.setAttribute('aria-expanded', 'true');
+    if (!wasOpen) returnFocus = options?.returnFocus;
     active = resolvedKey;
-    uiPrefsStore.set('lastTab', resolvedKey);
+    shell.dataset.view = resolvedKey;
+    if (resolvedKey !== 'settings') {
+      lastTool = resolvedKey;
+      if (!blockOnly) uiPrefsStore.set('lastTab', resolvedKey);
+    }
+    settingsButton.setAttribute('aria-pressed', String(resolvedKey === 'settings'));
     title.textContent = label;
     for (const button of sidebar.querySelectorAll('button')) {
       const selected = button.dataset.view === resolvedKey;
@@ -13857,22 +15710,29 @@ function createWorkbench() {
           topbarStatus.hidden = !topbarStatus.textContent;
         }
       };
-      const hook = mount(panel, { getOwner, applyTheme, openView: open, setHeaderTabs, setHeaderActions, setHeaderStatus });
+      const hook = mount(panel, { getOwner, openView: open, setHeaderTabs, setHeaderActions, setHeaderStatus });
       if (hook) panelHooks.set(resolvedKey, hook);
     }
     syncTopbarForView(resolvedKey);
     panelHooks.get(resolvedKey)?.onOpen?.(options);
-    if (!wasOpen) closeButton.focus();
+    dock.refresh();
+    if (!wasOpen) (resolvedKey === 'settings' ? settingsButton : closeButton).focus();
   }
 
-  function close() {
+  function close(restoreFocus = true) {
+    if (backdrop.inert) return;
     closeOpenDropdowns();
     backdrop.classList.remove('open');
     backdrop.inert = true;
-    launcher.focus();
+    launcher.setAttribute('aria-expanded', 'false');
+    if (restoreFocus) {
+      if (!rail.hidden) launcher.focus();
+      else returnFocus?.();
+    }
+    returnFocus = null;
   }
 
-  for (const [key, label, icon] of tabs) {
+  for (const [key, label, icon] of tabs.filter(([id]) => !blockOnly && id !== 'settings')) {
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'bsm-nav-item';
@@ -13882,10 +15742,13 @@ function createWorkbench() {
     button.onclick = () => open(key);
     sidebar.insertBefore(button, sidebar.lastElementChild);
   }
-  launcher.onclick = () => open();
+  launcher.onclick = () => {
+    if (!backdrop.inert) close();
+    else open();
+  };
   backToTop.onclick = () => window.scrollTo({ top: 0, behavior: 'smooth' });
   const syncBackToTopVisibility = () => {
-    const isScrollableList = Boolean(resolveDefaultTabForRoute());
+    const isScrollableList = !blockOnly && Boolean(resolveDefaultTabForRoute());
     const threshold = Math.max(420, window.innerHeight * 0.85);
     backToTop.hidden = !isScrollableList || window.scrollY < threshold;
   };
@@ -13893,23 +15756,18 @@ function createWorkbench() {
   window.addEventListener('resize', syncBackToTopVisibility, { passive: true });
   syncBackToTopVisibility();
 
-  closeButton.onclick = close;
-  backdrop.onclick = (event) => { if (event.target === backdrop) close(); };
+  closeButton.onclick = () => close();
+  settingsButton.onclick = () => open(active === 'settings' ? lastTool : 'settings');
+  document.addEventListener('pointerdown', event => {
+    if (event.isTrusted && !backdrop.inert && !event.composedPath().includes(root)) close(false);
+  });
 
   window.addEventListener('keydown', (event) => {
     const key = String(event.key || '');
     const lower = key.toLowerCase();
     if (root.querySelector('.bsm-modal-overlay, .bsm-drawer-overlay')) return;
 
-    if (event.altKey && !event.ctrlKey && !event.metaKey && lower === 'm') {
-      if (isEditableKeyboardTarget(event.target)) return;
-      event.preventDefault();
-      if (backdrop.inert) open();
-      else close();
-      return;
-    }
-
-    if (backdrop.inert) return;
+    if (backdrop.inert || !event.composedPath().includes(root)) return;
 
     if (key === 'Escape') {
       if (closeOpenDropdowns()) {
@@ -13941,7 +15799,18 @@ function createWorkbench() {
     }
   });
 
-  return { open, close, syncBackToTopVisibility };
+  return {
+    open,
+    close,
+    isOpen: () => !backdrop.inert,
+    openSettings: () => open('settings'),
+    syncBackToTopVisibility,
+    setLauncherVisible(visible) {
+      if (rail.hidden === !visible) return;
+      rail.hidden = !visible;
+      dock.refresh();
+    },
+  };
 }
 
 
@@ -14302,7 +16171,7 @@ function startIpLocations(watchRouteChanges, showVideoIpLocation = () => true) {
   const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
   const { hostname } = location;
   const getRoute = () => getIpLocationRoute(hostname, location.pathname);
-  if (!getRoute()) return;
+  if (!getRoute() && hostname !== 'www.bilibili.com') return;
 
   let legacyInstalled = false;
   let vueInstalled = false;
@@ -14346,15 +16215,18 @@ function startIpLocations(watchRouteChanges, showVideoIpLocation = () => true) {
   };
 
   let refreshComments;
-  install('评论', () => {
-    refreshComments = installLitCommentLocations(document, () => !getRoute()?.video || showVideoIpLocation());
-  });
-  update();
-  watchRouteChanges(() => {
+  const sync = () => {
+    if (getRoute() && !refreshComments) {
+      install('评论', () => {
+        refreshComments = installLitCommentLocations(document, () => !getRoute()?.video || showVideoIpLocation());
+      });
+    }
     update();
     refreshComments?.();
-  });
-  return refreshComments;
+  };
+  sync();
+  watchRouteChanges(sync);
+  return () => refreshComments?.();
 }
 
 
@@ -14484,96 +16356,1387 @@ function startVideoBvid(watchRouteChanges, isEnabled = () => true) {
 }
 
 
+  // ==================== modules/video-download.js ====================
+const VIDEO_DOWNLOAD_API = 'https://api.bilibili.com';
+const VIDEO_DOWNLOAD_REFERER = 'https://www.bilibili.com/';
+const VIDEO_DOWNLOAD_QUALITY = {
+  127: '8K', 126: '杜比视界', 125: 'HDR', 120: '4K', 116: '1080P 60帧',
+  112: '1080P 高码率', 80: '1080P', 74: '720P 60帧', 64: '720P',
+  32: '480P', 16: '360P',
+};
+
+function getDownloadRoute(href) {
+  const url = new URL(href);
+  const { hostname, pathname, searchParams } = url;
+  const route = getIpLocationRoute(hostname, pathname);
+  if (hostname !== 'www.bilibili.com' || !route) return null;
+  const path = pathname.slice(pathname.indexOf(route.prefix));
+  const videoId = path.match(/^\/video\/(BV[0-9A-Za-z]{10}|av\d+)(?:\/|$)/)?.[1] || '';
+  const bvid = videoId.startsWith('BV') ? videoId : searchParams.get('bvid');
+  const aid = videoId.startsWith('av') ? Number(videoId.slice(2)) : Number(searchParams.get('aid') || searchParams.get('oid'));
+  const episode = path.match(/^\/(bangumi|cheese)\/play\/(ep|ss)(\d+)(?:\/|$)/);
+  const details = {
+    href, bvid: /^BV[0-9A-Za-z]{10}$/.test(bvid) ? bvid : '', aid,
+    cid: Number(searchParams.get('cid')), page: Number(searchParams.get('p')) || 1,
+  };
+  if (episode) return { ...details, type: episode[1], [episode[2] === 'ep' ? 'epId' : 'seasonId']: Number(episode[3]) };
+  if (videoId) return { ...details, type: 'video' };
+  if (path.startsWith('/list/') || path.startsWith('/festival/')) {
+    return { ...details, type: path.startsWith('/list/') ? 'list' : 'festival' };
+  }
+  return null;
+}
+
+async function downloadApi(path, params, { signed = false, read = biliGet, signal } = {}) {
+  signal?.throwIfAborted();
+  const query = signed ? await getWbiSignedQuery(params) : new URLSearchParams(params);
+  signal?.throwIfAborted();
+  const payload = await read(`${VIDEO_DOWNLOAD_API}${path}?${query}`, { signal, headers: { Referer: VIDEO_DOWNLOAD_REFERER } });
+  if (payload.code !== 0) {
+    const err = new Error(payload.message || payload.msg || 'B 站接口未返回资源');
+    err.code = payload.code;
+    err.rateLimited = [-412, -352, -509, -799].includes(payload.code);
+    throw err;
+  }
+  return payload.data ?? payload.result ?? {};
+}
+
+function downloadPart(row, type, fallback = {}) {
+  const aid = Number(row.aid || row.avid || fallback.aid || (type === 'video' && row.id));
+  const bvid = row.bvid || fallback.bvid;
+  const cid = Number(row.cid || fallback.cid);
+  const epId = type === 'video' ? 0 : Number(row.ep_id || row.id);
+  if (!cid || (type === 'video' ? !aid && !bvid : !epId)) return null;
+  const page = Number(row.page) || 1;
+  const title = [row.title, row.long_title].filter(Boolean).join(' ') || row.part || fallback.title || `P${page}`;
+  return { id: `${type}:${epId || bvid || aid}:${cid}`, type, aid, bvid, cid, epId, page, title };
+}
+
+function downloadParts(rows) {
+  const parts = new Map();
+  for (const row of rows) if (row && !parts.has(row.id)) parts.set(row.id, row);
+  return [...parts.values()];
+}
+
+function videoDownloadPages(video) {
+  const pages = video?.pages?.length ? video.pages : [video];
+  return pages.filter(Boolean).map((row, index) => downloadPart({
+    ...row, page: row.page || index + 1, part: row.part || row.title,
+  }, 'video', video));
+}
+
+function videoDownloadContext(title, parts, current) {
+  if (!current) throw new Error('未识别到当前播放项，请等播放器加载后重试');
+  return { title: title || current.title, parts: downloadParts([...parts, current]), currentId: current.id };
+}
+
+async function loadVideoDownloadContext(route, state = {}, read = biliGet, signal) {
+  const { type, bvid, aid, cid, page, seasonId, epId } = route;
+  if (type === 'bangumi' || type === 'cheese') {
+    const params = epId ? { ep_id: epId } : { season_id: seasonId };
+    const path = type === 'bangumi' ? '/pgc/view/web/season' : '/pugv/view/web/season';
+    const season = await downloadApi(path, params, { read, signal });
+    const rows = [ ...(season.episodes || []), ...(season.section || []).flatMap(section => section.episodes || []) ];
+    const parts = downloadParts(rows.map(row => downloadPart(row, type)));
+    const displayedId = epId || Number(state.epInfo?.id || state.epId) || Number(season.user_status?.progress?.last_ep_id);
+    const current = parts.find(part => part.epId === displayedId) || (!epId ? parts[0] : null);
+    return videoDownloadContext(season.title, parts, current);
+  }
+
+  const video = type === 'festival' ? state.videoInfo : state.videoData;
+  const mayUseState = video && (bvid ? video.bvid === bvid : aid ? Number(video.aid) === aid : true);
+  const identity = bvid ? { bvid } : aid ? { aid } : null;
+  const data = mayUseState && video.pages?.length ? video
+    : identity ? await downloadApi('/x/web-interface/view', identity, { read, signal }) : video;
+  const currentPages = videoDownloadPages(data).filter(Boolean);
+  const current = cid ? currentPages.find(part => part.cid === cid) : currentPages.find(part => part.page === page);
+  const displayed = current || (!cid && page === 1 ? currentPages[0] : null);
+  const extra = type === 'festival' ? (state.sectionEpisodes || []).flatMap(videoDownloadPages)
+    : type === 'list' ? (state.resourceList || []).flatMap(videoDownloadPages)
+      : (data?.ugc_season?.sections || []).flatMap(section => (section.episodes || [])
+          .flatMap(row => videoDownloadPages({ ...row.arc, ...row })));
+  return videoDownloadContext(type === 'list' ? state.mediaListInfo?.title : data?.title, [...currentPages, ...extra], displayed);
+}
+
+function safeVideoDownloadUrl(raw) {
+  if (typeof raw !== 'string' || !raw) return '';
+  try {
+    const url = new URL(raw.startsWith('//') ? `https:${raw}` : raw);
+    if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.port) return '';
+    const hostAllowed = ['bilivideo.com', 'bilivideo.cn', 'hdslb.com', 'bilibili.com'].some(domain =>
+      url.hostname === domain || url.hostname.endsWith(`.${domain}`)
+    );
+    if (!hostAllowed) return '';
+    url.protocol = 'https:';
+    return url.href;
+  } catch {
+    return '';
+  }
+}
+
+function videoDownloadUrls(row) {
+  const urls = [row.baseUrl || row.base_url || row.url, ...(row.backupUrl || row.backup_url || [])];
+  return [...new Set(urls.map(safeVideoDownloadUrl).filter(Boolean))];
+}
+
+function parseVideoDownloadStreams(payload) {
+  const data = payload.video_info || payload;
+  const qualityLabel = id => VIDEO_DOWNLOAD_QUALITY[id] || `清晰度 ${id}`;
+  const dash = data.dash || {};
+  const track = (row, label, extension) => ({
+    quality: Number(row.id), codec: row.codecs || '', bandwidth: Number(row.bandwidth) || 0,
+    label, extension, urls: videoDownloadUrls(row),
+  });
+  const video = (dash.video || []).map(row =>
+    track(row, [qualityLabel(row.id), row.codecs, row.frameRate && `${row.frameRate} fps`].filter(Boolean).join(' · '), 'm4s')
+  ).filter(row => row.urls.length).sort((a, b) => b.quality - a.quality || b.bandwidth - a.bandwidth);
+  const audio = [
+    ...(dash.audio || []).map(row => track(row, `AAC · ${Math.round(row.bandwidth / 1000) || '—'} kbps`, 'm4a')),
+    ...(dash.dolby?.audio || []).map(row => track(row, '杜比全景声', 'mp4')),
+    ...(dash.flac?.audio ? [track(dash.flac.audio, 'Hi-Res 无损', 'mp4')] : []),
+  ].filter(row => row.urls.length).sort((a, b) => b.bandwidth - a.bandwidth);
+  const format = /^(flv|mp4)/i.exec(data.format || '')?.[1]?.toLowerCase();
+  const knownSegments = (data.durl || []).map(row => ({
+    urls: videoDownloadUrls(row), size: Number(row.size) || 0,
+  }));
+  const file = knownSegments.length && knownSegments.every(row => row.urls.length) && {
+    quality: Number(data.quality), label: qualityLabel(data.quality), segments: knownSegments,
+    extension: format || (/\.flv$/i.test(new URL(knownSegments[0].urls[0]).pathname) ? 'flv' : 'mp4'),
+  };
+  return { video, audio, file: file || null };
+}
+
+async function loadVideoDownloadStreams(part, format, quality = 80, read = biliGet, signal) {
+  const { type, bvid, aid, cid, epId } = part;
+  const path = {
+    video: '/x/player/wbi/playurl',
+    bangumi: '/pgc/player/web/playurl',
+    cheese: '/pugv/player/web/playurl',
+  }[type];
+  const params = {
+    ...(bvid ? { bvid } : { avid: aid }),
+    cid, ...(epId ? { ep_id: epId } : {}), qn: quality, fnver: 0,
+    fnval: { dash: 4048, mp4: 1, flv: 0 }[format], fourk: 1,
+    ...(format === 'mp4' ? { platform: 'html5', high_quality: 1 } : {}),
+  };
+  const data = await downloadApi(path, params, { signed: type === 'video' && read === biliGet, read, signal });
+  const streams = parseVideoDownloadStreams(data);
+  if (!streams.video.length && !streams.audio.length && !streams.file) {
+    throw new Error('当前账号和地区没有可用的下载资源，或 B 站未提供此格式');
+  }
+  return streams;
+}
+
+async function loadVideoDownloadSubtitles(part, read = biliGet, signal) {
+  const ids = part.bvid ? { bvid: part.bvid } : { aid: part.aid };
+  const data = await downloadApi('/x/player/wbi/v2', {
+    ...ids, cid: part.cid, ...(part.epId ? { ep_id: part.epId } : {}),
+  }, { signed: read === biliGet, read, signal });
+  return (data.subtitle?.subtitles || []).map(row => ({
+    url: safeVideoDownloadUrl(row.subtitle_url),
+    language: row.lan || 'und', label: row.lan_doc || row.lan || '字幕',
+  })).filter(row => row.url);
+}
+
+async function readVideoDownloadText(url, responseType, signal) {
+  const safeUrl = safeVideoDownloadUrl(url);
+  if (!safeUrl) throw new Error('资源地址无效');
+  const response = await gmRequest({
+    url: safeUrl, method: 'GET', anonymous: true, responseType, signal,
+    headers: { Referer: VIDEO_DOWNLOAD_REFERER },
+  });
+  if (response.status < 200 || response.status >= 300) {
+    const error = new Error(`HTTP ${response.status}`);
+    error.status = response.status;
+    throw error;
+  }
+  return responseType === 'json' ? response.response : (response.responseText ?? response.response);
+}
+
+
+  // ==================== modules/video-download-files.js ====================
+const VIDEO_FILE_REFERER = 'https://www.bilibili.com/';
+const VIDEO_FILE_LIMIT = 128 * 1024 * 1024;
+
+function videoDownloadName(context, part, template = '') {
+  const fields = { title: context.title, part: part.title, p: part.page, bv: part.bvid, av: part.aid, ep: part.epId, cid: part.cid };
+  const fallback = context.parts.length === 1 ? context.title
+    : part.type === 'video' && part.title !== context.title ? `${context.title} - ${part.title} [${part.cid}]`
+      : `${part.title} [${part.epId || part.cid}]`;
+  return sanitizeVideoFilename(template.replace(/\{(title|part|p|bv|av|ep|cid)\}/g, (_, key) => fields[key] || '') || fallback);
+}
+
+function sanitizeVideoFilename(value) {
+  const name = String(value).replace(/[\u0000-\u001f\u007f<>:"/\\|?*]/g, '_').trim().replace(/^[. ]+|[. ]+$/g, '');
+  const safe = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(name) ? `_${name}` : name;
+  return Array.from(safe).slice(0, 75).join('') || 'bilibili';
+}
+
+function saveVideoDownloadBlob(blob, name) {
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = name;
+  document.body.append(anchor);
+  anchor.click();
+  anchor.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
+
+function videoTimestamp(seconds, fractionDigits, ass = false) {
+  const units = 10 ** fractionDigits;
+  const ticks = Math.round(seconds * units);
+  const pad = value => String(value).padStart(2, '0');
+  const hours = Math.floor(ticks / (3600 * units));
+  const whole = Math.floor(ticks / units);
+  const fraction = String(ticks % units).padStart(fractionDigits, '0');
+  return `${ass ? hours : pad(hours)}:${pad(Math.floor(whole / 60) % 60)}:${pad(whole % 60)}.${fraction}`;
+}
+
+function videoDownloadVtt(body) {
+  const cues = (Array.isArray(body) ? body : []).flatMap(({ from, to, content }) => {
+    if (!Number.isFinite(from) || !Number.isFinite(to) || from < 0 || to <= from || !content) return [];
+    const text = String(content).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .split(/\r?\n/).map(line => line.trim()).filter(Boolean).join('\n');
+    if (!text) return [];
+    const end = Math.max(Math.round(to * 1000), Math.round(from * 1000) + 1) / 1000;
+    return [`${videoTimestamp(from, 3)} --> ${videoTimestamp(end, 3)}\n${text}`];
+  });
+  if (!cues.length) throw new Error('未发现字幕内容');
+  return `WEBVTT\n\n${cues.join('\n\n')}\n`;
+}
+
+function videoDownloadAss(xml, parser = new DOMParser()) {
+  const doc = parser.parseFromString(String(xml).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, ''), 'application/xml');
+  if (doc.documentElement?.localName !== 'i') throw new Error('弹幕接口未返回有效 XML');
+  const events = Array.from(doc.getElementsByTagName('d'), node => {
+    const [time, mode, size, rgb] = (node.getAttribute('p') || '').split(',').map(Number);
+    const text = node.textContent.replace(/[\\{}\r\n]/g, char => ({ '\\': '＼', '{': '｛', '}': '｝' }[char] || ' '));
+    return { time, mode, size, rgb, text };
+  }).filter(row => Number.isFinite(row.time) && row.time >= 0 && [1, 2, 3, 4, 5, 6].includes(row.mode) && row.text)
+    .sort((a, b) => a.time - b.time);
+  if (!events.length) throw new Error('未发现普通弹幕');
+  const header = [
+    '[Script Info]', 'ScriptType: v4.00+', 'PlayResX: 1920', 'PlayResY: 1080', 'WrapStyle: 2',
+    '', '[V4+ Styles]',
+    'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding',
+    'Style: Default,sans-serif,42,&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,0,8,0,0,0,1',
+    '', '[Events]', 'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
+  ];
+  const lanes = { scrolling: 0, top: 0, bottom: 0 };
+  return [...header, ...events.map(({ time, mode, size, rgb, text }) => {
+    const font = Math.max(24, Math.min(55, size * 1.6 || 42));
+    const width = Math.ceil(Array.from(text).length * font);
+    const group = mode === 4 ? 'bottom' : mode === 5 ? 'top' : 'scrolling';
+    const lane = lanes[group]++ % (group === 'scrolling' ? 14 : 5);
+    const y = group === 'bottom' ? 1030 - lane * 58 : 30 + lane * 58;
+    const right = 1920 + width;
+    const left = -width;
+    const placement = group !== 'scrolling' ? `\\pos(960,${y})` : mode === 6
+      ? `\\move(${left},${y},${right},${y})` : `\\move(${right},${y},${left},${y})`;
+    const bgr = ((rgb & 255) << 16) | (rgb & 65280) | ((rgb >> 16) & 255);
+    const color = Number.isInteger(rgb) ? bgr.toString(16).padStart(6, '0') : 'FFFFFF';
+    const end = time + (group === 'scrolling' ? 8 : 4);
+    return `Dialogue: 0,${videoTimestamp(time, 2, true)},${videoTimestamp(end, 2, true)},Default,,0,0,0,,{${placement}\\fs${Math.round(font)}\\c&H${color}&}${text}`;
+  })].join('\n') + '\n';
+}
+
+async function getVideoDownloadCaption(part, subtitle, signal) {
+  if (subtitle) {
+    const payload = await readVideoDownloadText(subtitle.url, 'json', signal);
+    return videoDownloadVtt(payload?.body);
+  }
+  const xml = await readVideoDownloadText(`https://api.bilibili.com/x/v1/dm/list.so?oid=${part.cid}`, 'text', signal);
+  return videoDownloadAss(xml);
+}
+
+function videoZipCrc(data) {
+  let crc = 0xffffffff;
+  for (const byte of data) {
+    crc ^= byte;
+    for (let bit = 0; bit < 8; bit++) crc = (crc >>> 1) ^ ((crc & 1) ? 0xedb88320 : 0);
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+function videoDownloadZip(entries) {
+  const encoder = new TextEncoder();
+  const utf8Flag = 1 << 11;
+  const dosDate = 33; // 1980-01-01
+  let offset = 0;
+  let centralSize = 0;
+  const localRecords = [];
+  const centralRecords = [];
+  for (const [name, text] of entries) {
+    const filename = encoder.encode(name);
+    const data = encoder.encode(text);
+    const crc = videoZipCrc(data);
+    const local = new DataView(new ArrayBuffer(30));
+    const central = new DataView(new ArrayBuffer(46));
+    local.setUint32(0, 0x04034b50, true);
+    local.setUint16(4, 20, true);
+    local.setUint16(6, utf8Flag, true);
+    local.setUint16(12, dosDate, true);
+    local.setUint32(14, crc, true);
+    local.setUint32(18, data.length, true);
+    local.setUint32(22, data.length, true);
+    local.setUint16(26, filename.length, true);
+    central.setUint32(0, 0x02014b50, true);
+    central.setUint16(4, 20, true);
+    new Uint8Array(central.buffer).set(new Uint8Array(local.buffer, 4, 26), 6);
+    central.setUint32(42, offset, true);
+    localRecords.push(local.buffer, filename, data);
+    centralRecords.push(central.buffer, filename);
+    offset += local.byteLength + filename.length + data.length;
+    centralSize += central.byteLength + filename.length;
+  }
+  const end = new DataView(new ArrayBuffer(22));
+  end.setUint32(0, 0x06054b50, true);
+  end.setUint16(8, entries.size, true);
+  end.setUint16(10, entries.size, true);
+  end.setUint32(12, centralSize, true);
+  end.setUint32(16, offset, true);
+  return new Blob([...localRecords, ...centralRecords, end.buffer], { type: 'application/zip' });
+}
+
+function browserVideoDownload(url, name, { signal, onProgress }) {
+  if (typeof GM_download !== 'function') {
+    throw new Error('当前脚本管理器未提供浏览器下载，可尝试 Blob 或 aria2');
+  }
+  return new Promise((resolve, reject) => {
+    signal.throwIfAborted();
+    let task;
+    const finish = (callback, value) => {
+      signal.removeEventListener('abort', abort);
+      callback(value);
+    };
+    const abort = () => {
+      finish(reject, signal.reason);
+      task?.abort?.();
+    };
+    signal.addEventListener('abort', abort, { once: true });
+    try {
+      task = GM_download({
+        url, name, headers: { Referer: VIDEO_FILE_REFERER }, conflictAction: 'uniquify',
+        onprogress: event => onProgress?.(event.loaded, event.total),
+        onload: () => finish(resolve),
+        onerror: event => {
+          const error = new Error(event?.error === 'not_whitelisted'
+            ? 'Tampermonkey 未允许此文件后缀，请在下载设置中添加，或改用 Blob'
+            : '浏览器下载失败，可重试或切换下载方式');
+          error.noBackup = ['not_whitelisted', 'not_enabled', 'not_supported', 'not_permitted'].includes(event?.error);
+          finish(reject, error);
+        },
+        ontimeout: () => finish(reject, new Error('浏览器下载超时')),
+      });
+    } catch (error) {
+      finish(reject, error);
+    }
+  });
+}
+
+async function withVideoDownloadMirrors(urls, operation, signal) {
+  let error = new Error('没有可用的资源地址');
+  for (const url of urls) {
+    signal.throwIfAborted();
+    if (safeVideoDownloadUrl(url) !== url) continue;
+    try {
+      return await operation(url);
+    } catch (failure) {
+      signal.throwIfAborted();
+      if (failure.noBackup || isRateLimitError(failure)) throw failure;
+      error = failure;
+    }
+  }
+  throw error;
+}
+
+async function videoDownloadBytes(url, { signal, onProgress, limit = VIDEO_FILE_LIMIT, anonymous = true }) {
+  if (limit < 1) throw new Error('文件过大，请改用浏览器下载或 aria2');
+  const transfer = new AbortController();
+  const result = await gmRequest({
+    method: 'GET', url, anonymous, responseType: 'arraybuffer', timeout: 180_000,
+    signal: AbortSignal.any([signal, transfer.signal]),
+    headers: { Referer: VIDEO_FILE_REFERER },
+    onprogress: ({ loaded, total }) => {
+      if (Math.max(loaded || 0, total || 0) > limit) {
+        const error = new Error('文件超过浏览器内存下载上限，请改用浏览器下载或 aria2');
+        error.noBackup = true;
+        transfer.abort(error);
+      }
+      onProgress?.(loaded, total);
+    },
+  });
+  if (result.status < 200 || result.status >= 300) {
+    const error = new Error(`HTTP ${result.status}`);
+    error.status = result.status;
+    throw error;
+  }
+  if (!(result.response instanceof ArrayBuffer) || !result.response.byteLength) throw new Error('资源为空');
+  if (result.response.byteLength > limit) throw new Error('文件过大，请改用浏览器下载或 aria2');
+  return result.response;
+}
+
+function videoAriaCommand(file) {
+  const quote = value => "'" + value.replaceAll("'", "'\"'\"'") + "'";
+  return `aria2c --referer=${quote(VIDEO_FILE_REFERER)} --out=${quote(file.name)} -- ${quote(file.urls[0])}`;
+}
+
+function validateVideoRpcEndpoint(raw) {
+  const url = URL.canParse(raw) ? new URL(raw) : null;
+  if (!url || !['http:', 'https:'].includes(url.protocol) || !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
+    || url.username || url.password || url.hash || url.search || url.pathname === '/') {
+    throw new Error('请输入本机 aria2 JSON-RPC 地址，例如 http://127.0.0.1:6800/jsonrpc');
+  }
+  return url.href;
+}
+
+async function videoRpcCall(settings, method, params, signal) {
+  const res = await gmRequest({
+    method: 'POST', url: validateVideoRpcEndpoint(settings.endpoint), anonymous: true,
+    redirect: 'error', responseType: 'json', signal,
+    headers: { 'Content-Type': 'application/json' },
+    data: JSON.stringify({
+      jsonrpc: '2.0', id: 'bsm-video', method,
+      params: [...(settings.token ? [`token:${settings.token}`] : []), ...params],
+    }),
+  });
+  const result = res.response;
+  const missing = method === 'aria2.tellStatus' && /\bGID\b.*not found/i.test(result?.error?.message || '');
+  if (missing) {
+    const error = new Error('未找到 aria2 任务');
+    error.ariaMissing = true;
+    throw error;
+  }
+  if (result?.error) throw new Error('aria2 拒绝操作，请检查 RPC 密钥和下载目录');
+  if (res.status < 200 || res.status >= 300) throw new Error(`本机 aria2 返回 HTTP ${res.status}`);
+  if (result?.result == null) throw new Error('本机下载器未返回有效的 aria2 JSON-RPC 响应');
+  return result.result;
+}
+
+async function deliverVideoDownload(file, method, options) {
+  const { signal, rpc } = options;
+  signal.throwIfAborted();
+  if (method === 'rpc') {
+    if (file.rpcAttempted) {
+      try {
+        const task = await videoRpcCall(rpc, 'aria2.tellStatus', [file.gid, ['status']], signal);
+        if (task.status === 'error' || task.status === 'removed') {
+          await videoRpcCall(rpc, 'aria2.removeDownloadResult', [file.gid], signal);
+        } else {
+          return;
+        }
+      } catch (error) {
+        if (!error.ariaMissing) throw error;
+      }
+    }
+    file.rpcAttempted = true;
+    await videoRpcCall(rpc, 'aria2.addUri', [
+      file.urls, { out: file.name, referer: VIDEO_FILE_REFERER, gid: file.gid, ...(rpc.dir ? { dir: rpc.dir } : {}) },
+    ], signal);
+  } else if (method === 'blob') {
+    if (file.size > VIDEO_FILE_LIMIT) throw new Error('文件超过浏览器内存下载上限，请改用浏览器下载或 aria2');
+    const bytes = await withVideoDownloadMirrors(file.urls, url => videoDownloadBytes(url, options), signal);
+    signal.throwIfAborted();
+    saveVideoDownloadBlob(new Blob([bytes]), file.name);
+  } else {
+    await withVideoDownloadMirrors(file.urls, url => browserVideoDownload(url, file.name, options), signal);
+  }
+}
+
+const VIDEO_DOWNLOAD_MERGE_LIMIT = VIDEO_FILE_LIMIT;
+
+
+  // ==================== modules/video-download-merge.js ====================
+const VIDEO_FFMPEG_BASE = 'https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.10/dist/umd/';
+const VIDEO_FFMPEG_HASHES = {
+  'ffmpeg-core.js': 'b266ab5b952555881dd6310663986994a182acb2b7ff25cf10a25f7a37ac2b21',
+  'ffmpeg-core.wasm': '9f57947a5bd530d8f00c5b3f2cb2a3492faa7e5d823315342d6a8656d0a6b7b7',
+};
+
+// The single-threaded FFmpeg core exposes its Emscripten filesystem in a classic Worker.
+function videoMergeWorker() {
+  self.onmessage = async ({ data: { coreUrl, wasmUrl, video, audio } }) => {
+    try {
+      importScripts(coreUrl);
+      const ffmpeg = await self.createFFmpegCore({
+        mainScriptUrlOrBlob: coreUrl + '#' + btoa(JSON.stringify({ wasmURL: wasmUrl })),
+      });
+      ffmpeg.setLogger(() => {});
+      ffmpeg.setProgress(({ time }) => self.postMessage({ time }));
+      ffmpeg.FS.writeFile('video.m4s', new Uint8Array(video));
+      ffmpeg.FS.writeFile('audio.m4s', new Uint8Array(audio));
+      const status = ffmpeg.exec('-i', 'video.m4s', '-i', 'audio.m4s',
+        '-map', '0:v:0', '-map', '1:a:0', '-c', 'copy', 'output.mp4');
+      if (status !== 0) throw new Error('音轨或编码无法封装为 MP4');
+      const result = ffmpeg.FS.readFile('output.mp4');
+      self.postMessage({ result }, [result.buffer]);
+    } catch (error) {
+      self.postMessage({ error: error.message });
+    }
+  };
+}
+
+let videoMergeAssets = null;
+
+async function getVideoMergeAssets(signal) {
+  if (videoMergeAssets) return videoMergeAssets;
+  const controller = new AbortController();
+  const transfer = AbortSignal.any([signal, controller.signal]);
+  try {
+    const entries = await Promise.all(Object.entries(VIDEO_FFMPEG_HASHES).map(async ([name, hash]) => {
+      const bytes = await videoDownloadBytes(VIDEO_FFMPEG_BASE + name, { signal: transfer, limit: 40 * 1024 * 1024 });
+      const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+      const actual = Array.from(digest, value => value.toString(16).padStart(2, '0')).join('');
+      if (actual !== hash) throw new Error('合并组件完整性校验失败');
+      return new Blob([bytes], { type: name.endsWith('.js') ? 'text/javascript' : 'application/wasm' });
+    }));
+    videoMergeAssets = entries;
+    return entries;
+  } finally {
+    controller.abort();
+  }
+}
+
+async function muxVideoDownloadTracks(video, audio, [core, wasm], signal, onProgress) {
+  signal.throwIfAborted();
+  const urls = [
+    URL.createObjectURL(core),
+    URL.createObjectURL(wasm),
+    URL.createObjectURL(new Blob(['(' + videoMergeWorker.toString() + ')();'], { type: 'text/javascript' })),
+  ];
+  let worker;
+  try {
+    worker = new Worker(urls[2]);
+    let abort;
+    return await new Promise((resolve, reject) => {
+      abort = () => reject(signal.reason);
+      signal.addEventListener('abort', abort, { once: true });
+      worker.onmessage = ({ data }) => {
+        if (data.error) reject(new Error(data.error));
+        else if (data.result) resolve(new Blob([data.result], { type: 'video/mp4' }));
+        else onProgress?.(data.time);
+      };
+      worker.onerror = () => reject(new Error('浏览器无法启动合并组件，可改用分轨下载'));
+      worker.postMessage({ coreUrl: urls[0], wasmUrl: urls[1], video, audio }, [video, audio]);
+    }).finally(() => {
+      signal.removeEventListener('abort', abort);
+      worker.terminate();
+    });
+  } finally {
+    for (const url of urls) URL.revokeObjectURL(url);
+  }
+}
+
+async function mergeVideoDownload(video, audio, signal, onStatus) {
+  onStatus('载入合并组件…');
+  const assets = await getVideoMergeAssets(signal);
+  const readTrack = (track, label, limit) => withVideoDownloadMirrors(track.urls, url => videoDownloadBytes(url, {
+    signal, limit, onProgress: (loaded, total) => onStatus(label, loaded, total),
+  }), signal);
+  onStatus('下载视频轨…');
+  const videoData = await readTrack(video, '下载视频轨…', VIDEO_DOWNLOAD_MERGE_LIMIT);
+  onStatus('下载音频轨…');
+  const audioData = await readTrack(audio, '下载音频轨…', VIDEO_DOWNLOAD_MERGE_LIMIT - videoData.byteLength);
+  onStatus('合并音视频…');
+  return muxVideoDownloadTracks(videoData, audioData, assets, signal);
+}
+
+
+  // ==================== modules/video-download-queue.js ====================
+function videoQueueWait(signal, delay) {
+  return new Promise(resolve => {
+    const done = () => {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', done);
+      resolve();
+    };
+    const timer = setTimeout(done, delay);
+    if (signal.aborted) done();
+    else signal.addEventListener('abort', done, { once: true });
+  });
+}
+
+async function runVideoDownloadQueue(jobs, execute, { signal, onChange, delay = 600 }) {
+  let paused = false;
+  for (const job of jobs) {
+    if (signal.aborted || paused) break;
+    if (job.status === 'done') continue;
+    job.status = 'running';
+    job.error = '';
+    onChange(job);
+    try {
+      await execute(job, signal);
+      job.status = 'done';
+    } catch (error) {
+      job.status = signal.aborted ? 'pending' : 'failed';
+      job.error = signal.aborted ? '' : error.message;
+      paused = !signal.aborted && isRateLimitError(error);
+    }
+    onChange(job);
+    if (!paused && jobs.length > 1) await videoQueueWait(signal, delay);
+  }
+  return { paused };
+}
+
+const VIDEO_FILE_TYPES = {
+  dash: 'DASH',
+  mp4: 'MP4',
+  flv: 'FLV',
+};
+
+function selectedVideoDownloadFiles(streams, { format, kind, video, audio, name }) {
+  if (format !== 'dash') {
+    const { file } = streams;
+    if (!file || file.extension !== format) throw new Error(`B 站未返回 ${VIDEO_FILE_TYPES[format]} 资源`);
+    return file.segments.map((segment, index) => ({
+      ...segment, key: `file:${index}`, name: `${name}${file.segments.length > 1 ? `.part${index + 1}` : ''}.${format}`,
+    }));
+  }
+  const tracks = kind === 'video' ? [['video', video]] : kind === 'audio' ? [['audio', audio]]
+    : [['video', video], ['audio', audio]];
+  return tracks.map(([key, track]) => {
+    if (!track) throw new Error(`当前清晰度没有可用的${key === 'video' ? '视频' : '音频'}轨`);
+    return { ...track, key, name: `${name}.${key}.${track.extension}` };
+  });
+}
+
+async function loadVideoQueueFiles(part, settings, signal) {
+  const { format, quality, name, videoChoice, audioChoice, kind } = settings;
+  const streams = await loadVideoDownloadStreams(part, format, quality || 80, undefined, signal);
+  const video = videoChoice ? streams.video.find(track =>
+    track.quality === videoChoice.quality && track.codec === videoChoice.codec
+  ) : streams.video.find(track => !quality || track.quality === quality);
+  const audio = audioChoice ? streams.audio.find(track => track.quality === audioChoice.quality && track.codec === audioChoice.codec)
+    : streams.audio.find(track => track.codec.startsWith('mp4a') || track.extension === 'm4a') || streams.audio[0];
+  if (format !== 'dash' && quality && streams.file?.quality !== quality) {
+    throw new Error(`B 站返回的清晰度为 ${streams.file?.label || '未知'}，请调整所选清晰度`);
+  }
+  return selectedVideoDownloadFiles(streams, { format, kind, video, audio, name });
+}
+
+
+  // ==================== ui/video-download-panel.js ====================
+const VIDEO_DOWNLOAD_PREFS_KEY = 'bsm:video-download';
+const VIDEO_BATCH_LIMIT = 100;
+const VIDEO_DOWNLOAD_DEFAULTS = {
+  method: 'browser', template: '', endpoint: 'http://127.0.0.1:6800/jsonrpc', token: '', dir: '',
+};
+
+function createVideoDownloadPanel(view, getCurrentHref = () => location.href) {
+  view.innerHTML = `
+    <fieldset class="bsm-video-fields">
+      <legend class="bsm-video-sr-only">下载选项</legend>
+      <div class="bsm-video-context">
+        <strong data-download-title></strong>
+        <button type="button" class="bsm-btn bsm-btn-sm" data-action="refresh">刷新资源</button>
+      </div>
+      <label data-part-field>分 P / 剧集 <select class="bsm-select" data-part></select></label>
+      <div class="bsm-form-grid" data-media-fields>
+        <label>格式 <select class="bsm-select" data-format>
+          <option value="mp4">MP4</option><option value="dash">DASH（分轨）</option><option value="flv">FLV</option>
+        </select></label>
+        <label data-quality-field hidden>请求清晰度 <select class="bsm-select" data-quality>
+          <option value="80">1080P</option><option value="64">720P</option><option value="32">480P</option>
+          <option value="16">360P</option><option value="112">1080P 高码率</option>
+          <option value="116">1080P 60帧</option><option value="120">4K</option><option value="127">8K</option>
+        </select></label>
+        <label data-video-field>视频清晰度 <select class="bsm-select" data-video></select></label>
+        <label data-audio-field>音轨 <select class="bsm-select" data-audio></select></label>
+      </div>
+      <p class="bsm-video-note" data-track-status hidden></p>
+      <div class="bsm-video-actions">
+        <button type="button" class="bsm-btn bsm-btn-primary" data-action="video">下载视频</button>
+        <button type="button" class="bsm-btn" data-action="audio">下载音频</button>
+        <button type="button" class="bsm-btn" data-action="merge">合并下载</button>
+      </div>
+      <div class="bsm-video-actions">
+        <button type="button" class="bsm-btn bsm-btn-sm" data-action="links">复制直链</button>
+        <button type="button" class="bsm-btn bsm-btn-sm" data-action="command">复制 aria2 命令</button>
+      </div>
+      <div class="bsm-video-captions">
+        <label data-subtitle-field>字幕语言 <select class="bsm-select" data-subtitle></select></label>
+        <div class="bsm-video-actions">
+          <button type="button" class="bsm-btn bsm-btn-sm" data-action="subtitle">下载字幕</button>
+          <button type="button" class="bsm-btn bsm-btn-sm" data-action="danmaku">下载弹幕</button>
+        </div>
+      </div>
+      <details class="bsm-video-details" data-batch hidden>
+        <summary>批量下载 <span class="bsm-video-note" data-batch-count></span></summary>
+        <div class="bsm-video-actions">
+          <button type="button" class="bsm-btn bsm-btn-sm" data-action="select-all">全选</button>
+          <button type="button" class="bsm-btn bsm-btn-sm" data-action="select-none">清空</button>
+        </div>
+        <div class="bsm-video-parts" data-batch-parts></div>
+        <label>批量内容 <select class="bsm-select" data-batch-kind>
+          <option value="both">视频和音频</option><option value="video">仅视频</option><option value="audio">仅音频</option>
+          <option value="subtitle">字幕 ZIP</option><option value="danmaku">弹幕 ZIP</option>
+        </select></label>
+        <button type="button" class="bsm-btn bsm-btn-primary" data-action="batch">开始批量下载</button>
+      </details>
+      <details class="bsm-video-details" data-advanced>
+        <summary>下载设置</summary>
+        <label>下载方式 <select class="bsm-select" data-method>
+          <option value="browser">浏览器</option><option value="blob">Blob（内存）</option><option value="rpc">本机 aria2 / Motrix</option>
+        </select></label>
+        <label>文件名模板 <input type="text" class="bsm-input" data-template maxlength="160" placeholder="默认按视频标题命名"></label>
+        <p class="bsm-video-note">可用变量 {title}、{part}、{p}、{bv}、{av}、{ep}、{cid}</p>
+        <div data-rpc hidden>
+          <label>JSON-RPC 地址 <input type="url" class="bsm-input" data-endpoint></label>
+          <label>RPC 密钥 <input type="password" class="bsm-input" data-token autocomplete="off" placeholder="留空使用已保存的密钥"></label>
+          <label>保存目录 <input type="text" class="bsm-input" data-dir placeholder="使用下载器默认目录"></label>
+          <div class="bsm-video-actions">
+            <button type="button" class="bsm-btn bsm-btn-sm" data-action="save-rpc">保存 RPC 设置</button>
+            <button type="button" class="bsm-btn bsm-btn-sm" data-action="clear-token">清除密钥</button>
+          </div>
+        </div>
+      </details>
+    </fieldset>
+    <div class="bsm-video-feedback">
+      <p class="bsm-video-note" role="status" data-download-status></p>
+      <progress aria-label="当前文件进度" max="100" hidden></progress>
+      <ul class="bsm-video-results" data-results hidden></ul>
+      <div class="bsm-video-actions">
+        <button type="button" class="bsm-btn bsm-btn-danger bsm-btn-sm" data-action="cancel" hidden>停止下载</button>
+        <button type="button" class="bsm-btn bsm-btn-sm" data-action="retry" hidden>重试未完成项</button>
+      </div>
+    </div>
+  `;
+  const query = selector => view.querySelector(selector);
+  const button = action => query(`[data-action="${action}"]`);
+  const partSelect = query('[data-part]');
+  const formatSelect = query('[data-format]');
+  const qualitySelect = query('[data-quality]');
+  const videoSelect = query('[data-video]');
+  const audioSelect = query('[data-audio]');
+  const subtitleSelect = query('[data-subtitle]');
+  const methodSelect = query('[data-method]');
+  const templateInput = query('[data-template]');
+  const tokenInput = query('[data-token]');
+  const endpointInput = query('[data-endpoint]');
+  const dirInput = query('[data-dir]');
+  const status = query('[data-download-status]');
+  const progress = query('progress');
+  const results = query('[data-results]');
+  const fieldset = query('fieldset');
+  const batchParts = query('[data-batch-parts]');
+  const prefs = { ...VIDEO_DOWNLOAD_DEFAULTS, ...gmStore.get(VIDEO_DOWNLOAD_PREFS_KEY, {}) };
+
+  let route;
+  let context;
+  let streams;
+  let subtitles = [];
+  let picked = new Set();
+  let generation = 0;
+  let resourceRequest;
+  let loadingContext = false;
+  let loadingTracks = false;
+  let subtitlePartId;
+  let active;
+  let lastJob;
+
+  const selectedPart = () => context?.parts.find(part => part.id === partSelect.value);
+  const selectedVideo = () => videoSelect.value === '' ? null : streams?.video[videoSelect.value];
+  const selectedAudio = () => audioSelect.value === '' ? null : streams?.audio[audioSelect.value];
+  const selectedSubtitle = () => subtitleSelect.value === '' ? null : subtitles[subtitleSelect.value];
+  const format = () => formatSelect.value;
+  const savePrefs = () => gmStore.set(VIDEO_DOWNLOAD_PREFS_KEY, prefs);
+  methodSelect.value = prefs.method;
+  templateInput.value = prefs.template;
+  endpointInput.value = prefs.endpoint;
+  dirInput.value = prefs.dir;
+
+  const setStatus = (message, loaded, total) => {
+    if (status.textContent !== message) status.textContent = message;
+    progress.hidden = !total;
+    if (total) progress.value = Math.min(100, Number(loaded || 0) * 100 / total);
+  };
+
+  function syncControls() {
+    const dash = format() === 'dash';
+    for (const option of formatSelect.options) option.disabled = route?.type === 'cheese' && option.value !== 'dash';
+    const media = dash ? selectedVideo() || selectedAudio() : streams?.file?.extension === format();
+    query('[data-quality-field]').hidden = dash;
+    query('[data-video-field]').hidden = !dash;
+    query('[data-audio-field]').hidden = !dash;
+    query('[data-rpc]').hidden = methodSelect.value !== 'rpc';
+    query('[data-part-field]').hidden = !context;
+    query('[data-media-fields]').hidden = !context;
+    query('[data-subtitle-field]').hidden = !subtitles.length;
+    query('[data-batch]').hidden = !(context?.parts.length > 1);
+    query('[data-batch-kind]').options[2].disabled = !dash;
+    if (!dash && query('[data-batch-kind]').value === 'audio') query('[data-batch-kind]').value = 'both';
+    query('[data-batch-count]').textContent = `已选 ${picked.size} / ${context?.parts.length || 0}`;
+    fieldset.disabled = Boolean(active);
+    partSelect.disabled = loadingContext;
+    button('refresh').disabled = loadingContext;
+    button('cancel').hidden = !active;
+    button('retry').hidden = Boolean(active) || !lastJob?.jobs.some(job => job.status !== 'done');
+    button('video').disabled = dash ? !selectedVideo() : !media;
+    button('audio').hidden = !dash;
+    button('audio').disabled = !selectedAudio();
+    button('merge').hidden = !dash;
+    button('merge').disabled = !(selectedVideo() && selectedAudio());
+    button('links').disabled = !media;
+    button('command').disabled = !media;
+    button('subtitle').disabled = !selectedSubtitle();
+    button('danmaku').disabled = loadingTracks || !selectedPart();
+    button('batch').disabled = !picked.size || picked.size > VIDEO_BATCH_LIMIT || loadingTracks;
+    button('batch').title = picked.size > VIDEO_BATCH_LIMIT ? '每批最多 ' + VIDEO_BATCH_LIMIT + ' 项' : '';
+  }
+
+  function replaceOptions(select, items, label, value, fallback = '暂无可用资源') {
+    if (!items.length) select.replaceChildren(new Option(fallback, ''));
+    else select.replaceChildren(...items.map((item, index) => new Option(label(item), value(item, index))));
+  }
+
+  function renderTracks() {
+    replaceOptions(videoSelect, streams?.video || [], row => row.label, (_, index) => index);
+    replaceOptions(audioSelect, streams?.audio || [], row => row.label, (_, index) => index);
+    const aacIndex = streams?.audio.findIndex(row => row.extension === 'm4a') ?? -1;
+    if (aacIndex >= 0) audioSelect.value = String(aacIndex);
+    replaceOptions(subtitleSelect, subtitles, row => row.label, (_, index) => index, '暂无字幕');
+    const trackStatus = query('[data-track-status]');
+    trackStatus.hidden = format() === 'dash' || !streams?.file;
+    trackStatus.textContent = streams?.file
+      ? `实际返回 ${streams.file.extension.toUpperCase()} · ${streams.file.label}${streams.file.segments.length > 1 ? ` · ${streams.file.segments.length} 个片段` : ''}`
+      : '';
+    syncControls();
+  }
+
+  function renderParts() {
+    replaceOptions(partSelect, context?.parts || [], part => part.title, part => part.id);
+    if (context) partSelect.value = context.currentId;
+    query('[data-download-title]').textContent = context?.title || '';
+    const partRows = (context?.parts || []).map(part => {
+      const label = document.createElement('label');
+      const checkbox = document.createElement('input');
+      checkbox.type = 'checkbox';
+      checkbox.checked = picked.has(part.id);
+      checkbox.dataset.partId = part.id;
+      label.append(checkbox, document.createTextNode(part.title));
+      return label;
+    });
+    batchParts.replaceChildren(...partRows);
+    syncControls();
+  }
+
+  function getPageState() {
+    const pageWindow = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
+    return pageWindow.__INITIAL_STATE__ || {};
+  }
+
+  const startResourceRequest = () => {
+    resourceRequest?.abort();
+    resourceRequest = new AbortController();
+    return resourceRequest.signal;
+  };
+
+  const currentRequest = version => version === generation && route?.href === getCurrentHref();
+
+  async function refreshTracks() {
+    const part = selectedPart();
+    if (!part) return;
+    const currentFormat = format();
+    const quality = Number(qualitySelect.value);
+    const version = ++generation;
+    const signal = startResourceRequest();
+    const reuseSubtitles = subtitlePartId === part.id;
+    streams = null;
+    if (!reuseSubtitles) subtitles = [];
+    loadingTracks = true;
+    renderTracks();
+    setStatus('正在读取可用资源…');
+    try {
+      const [media, captions] = await Promise.allSettled([
+        loadVideoDownloadStreams(part, currentFormat, quality, undefined, signal),
+        reuseSubtitles ? subtitles : loadVideoDownloadSubtitles(part, undefined, signal),
+      ]);
+      if (!currentRequest(version)) return;
+      streams = media.status === 'fulfilled' ? media.value : null;
+      subtitles = captions.status === 'fulfilled' ? captions.value : [];
+      subtitlePartId = captions.status === 'fulfilled' ? part.id : null;
+      const messages = [];
+      if (media.status === 'rejected') messages.push(media.reason.message);
+      else if (currentFormat === 'dash' && !streams.video.length && !streams.audio.length) messages.push('B 站未返回 DASH 音视频轨');
+      else if (currentFormat !== 'dash' && streams.file?.extension !== currentFormat) {
+        messages.push('此播放项未返回所选格式，可切换格式后重试');
+      }
+      if (captions.status === 'rejected') messages.push('字幕信息暂不可用，可刷新资源重试');
+      else if (!subtitles.length) messages.push('当前播放项没有可下载的字幕');
+      setStatus(messages.join('。'));
+    } finally {
+      if (currentRequest(version)) {
+        loadingTracks = false;
+        renderTracks();
+      }
+    }
+  }
+
+  async function ensureContext({ force = false } = {}) {
+    if (!route || loadingContext || active) return;
+    if (context && !force) return;
+    const requestRoute = route;
+    const version = ++generation;
+    const signal = startResourceRequest();
+    loadingContext = true;
+    context = null;
+    picked = new Set();
+    streams = null;
+    subtitles = [];
+    subtitlePartId = null;
+    renderParts();
+    renderTracks();
+    setStatus('正在识别当前视频…');
+    try {
+      const data = await loadVideoDownloadContext(requestRoute, getPageState(), undefined, signal);
+      if (!currentRequest(version)) return;
+      context = data;
+      picked = new Set([context.currentId]);
+      renderParts();
+    } catch (error) {
+      if (currentRequest(version)) setStatus(`${error.message}。可点击「刷新资源」重试。`);
+    } finally {
+      if (currentRequest(version)) {
+        loadingContext = false;
+        syncControls();
+      }
+    }
+    if (currentRequest(version) && context) await refreshTracks();
+  }
+
+  function renderJobs(group) {
+    if (group !== lastJob) return;
+    results.hidden = false;
+    for (const job of group.jobs) {
+      const text = { pending: '待处理', running: '处理中', failed: '失败', done: group.settings.method === 'rpc'
+        && !['subtitle', 'danmaku', 'merge'].includes(group.settings.kind) ? '已提交给下载器' : '完成' }[job.status];
+      job.row.textContent = `${job.part.title} · ${text}${job.error ? `，${job.error}` : ''}`;
+      job.row.dataset.status = job.status;
+    }
+  }
+
+  async function runJobs(group) {
+    if (active || !group || route?.href !== getCurrentHref()) return;
+    if (group.settings.method === 'rpc' && !['subtitle', 'danmaku', 'merge'].includes(group.settings.kind)) {
+      try {
+        validateVideoRpcEndpoint(group.settings.rpc.endpoint);
+      } catch (error) {
+        setStatus(error.message);
+        return;
+      }
+    }
+    const controller = new AbortController();
+    active = controller;
+    lastJob = group;
+    results.replaceChildren(...group.jobs.map(job => job.row));
+    renderJobs(group);
+    syncControls();
+    const report = (message, loaded, total) => {
+      if (active === controller && group === lastJob) setStatus(message, loaded, total);
+    };
+    const { signal } = controller;
+    const settings = group.settings;
+
+    try {
+      const { paused } = await runVideoDownloadQueue(group.jobs, async job => {
+        report(`处理：${job.part.title}`);
+        if (settings.kind === 'subtitle' || settings.kind === 'danmaku') {
+          const isSubtitle = settings.kind === 'subtitle';
+          let subtitle = job.subtitle;
+          if (isSubtitle && !subtitle) {
+            const available = await loadVideoDownloadSubtitles(job.part, undefined, signal);
+            subtitle = available.find(row => row.language === settings.language) || available[0];
+            if (!subtitle) throw new Error('该播放项没有可下载的字幕');
+          }
+          const text = await getVideoDownloadCaption(job.part, subtitle, signal);
+          signal.throwIfAborted();
+          const name = isSubtitle ? `${job.name}.vtt` : `${job.name}.ass`;
+          if (settings.batch) group.captions.set(name, text);
+          else saveVideoDownloadBlob(new Blob([text], { type: isSubtitle ? 'text/vtt' : 'text/ass' }), name);
+          return;
+        }
+
+        const files = job.initialFiles || await loadVideoQueueFiles(job.part, { ...settings, name: job.name }, signal);
+        job.initialFiles = null;
+        signal.throwIfAborted();
+        if (settings.kind === 'merge') {
+          const blob = await mergeVideoDownload(files[0], files[1], signal, report);
+          signal.throwIfAborted();
+          saveVideoDownloadBlob(blob, `${job.name}.mp4`);
+          return;
+        }
+
+        for (const file of files) {
+          if (job.completed.has(file.key)) continue;
+          const previous = job.rpcTasks.get(file.key);
+          if (settings.method === 'rpc') {
+            file.gid = previous?.gid || Array.from(crypto.getRandomValues(new Uint8Array(8)), byte => byte.toString(16).padStart(2, '0')).join('');
+            file.rpcAttempted = previous?.rpcAttempted;
+            job.rpcTasks.set(file.key, file);
+          }
+          await deliverVideoDownload(file, settings.method, {
+            rpc: settings.rpc, signal, onProgress: (loaded, total) => report(`下载：${file.name}`, loaded, total),
+          });
+          job.completed.add(file.key);
+        }
+      }, { signal, onChange: () => renderJobs(group) });
+      if (group !== lastJob) return;
+      const done = group.jobs.filter(job => job.status === 'done').length;
+      if (group.captions.size > group.savedCaptions) {
+        saveVideoDownloadBlob(videoDownloadZip(group.captions), `${group.zipName}.zip`);
+        group.savedCaptions = group.captions.size;
+      }
+      const state = paused ? '遇到 B 站限流，队列已暂停'
+        : signal.aborted ? '已停止队列' : done === group.jobs.length ? '任务已处理' : '部分任务未完成';
+      const detail = settings.kind === 'merge' && !done && !signal.aborted ? '。可分别下载视频和音频' : '';
+      report(`${state}（${done} / ${group.jobs.length}）${detail}`);
+    } catch (error) {
+      report(error.message);
+    } finally {
+      if (active === controller) {
+        active = null;
+        syncControls();
+      }
+    }
+  }
+
+  function handleStart(kind, batch = false) {
+    if (active || !context || loadingTracks || route?.href !== getCurrentHref()) return;
+    const parts = batch ? context.parts.filter(part => picked.has(part.id)) : [selectedPart()].filter(Boolean);
+    if (!parts.length || parts.length > VIDEO_BATCH_LIMIT) return;
+    if (batch && format() !== 'dash' && kind === 'audio') {
+      setStatus('仅音频需要使用 DASH 格式');
+      return;
+    }
+    const settings = {
+      batch, kind, format: format(), method: methodSelect.value,
+      quality: format() === 'dash' ? (selectedVideo()?.quality || 0) : (batch ? Number(qualitySelect.value) : streams?.file?.quality || 0),
+      videoChoice: selectedVideo(), audioChoice: selectedAudio(), language: selectedSubtitle()?.language,
+      rpc: { endpoint: prefs.endpoint, token: prefs.token, dir: prefs.dir },
+    };
+    try {
+      const names = new Set();
+      const jobs = parts.map(part => {
+        const base = videoDownloadName(context, part, templateInput.value);
+        let name = names.has(base.toLowerCase()) ? `${base} [${part.epId || part.cid}]` : base;
+        for (let index = 2; names.has(name.toLowerCase()); index++) name = base + ' (' + index + ')';
+        names.add(name.toLowerCase());
+        const job = { part, name, status: 'pending', completed: new Set(), rpcTasks: new Map(), row: document.createElement('li') };
+        if (!batch && kind === 'subtitle') job.subtitle = selectedSubtitle();
+        else if (!batch && kind !== 'danmaku') {
+          job.initialFiles = selectedVideoDownloadFiles(streams, { ...settings, video: selectedVideo(), audio: selectedAudio(), name });
+        }
+        return job;
+      });
+      const zipName = videoDownloadName({ ...context, parts: [parts[0]] }, parts[0]) + (kind === 'subtitle' ? '-字幕' : '-弹幕');
+      void runJobs({ jobs, settings, zipName, captions: new Map(), savedCaptions: 0 });
+    } catch (error) {
+      setStatus(error.message);
+    }
+  }
+
+  async function copyFiles(asCommand) {
+    if (!context || !streams || route?.href !== getCurrentHref()) return;
+    try {
+      const part = selectedPart();
+      const video = selectedVideo();
+      const audio = selectedAudio();
+      const files = selectedVideoDownloadFiles(streams, {
+        format: format(), video, audio, kind: video && audio ? 'both' : audio ? 'audio' : 'video',
+        name: videoDownloadName(context, part, templateInput.value),
+      });
+      const copied = await copyToClipboard(files.map(file => asCommand ? videoAriaCommand(file) : file.urls[0]).join('\n'));
+      setStatus(copied ? (asCommand ? '已复制 aria2 命令' : '已复制直链') : '复制失败，请检查剪贴板权限');
+    } catch (error) {
+      setStatus(error.message);
+    }
+  }
+
+  for (const select of [partSelect, formatSelect, qualitySelect]) select.addEventListener('change', () => void refreshTracks());
+  for (const select of [videoSelect, audioSelect, subtitleSelect]) select.addEventListener('change', syncControls);
+  templateInput.addEventListener('change', () => { prefs.template = templateInput.value; savePrefs(); });
+  methodSelect.addEventListener('change', () => { prefs.method = methodSelect.value; savePrefs(); syncControls(); });
+  batchParts.addEventListener('change', ({ target }) => {
+    const id = target.dataset.partId;
+    if (!id) return;
+    if (target.checked) picked.add(id);
+    else picked.delete(id);
+    syncControls();
+  });
+  button('select-all').addEventListener('click', () => {
+    picked = new Set(context.parts.slice(0, VIDEO_BATCH_LIMIT).map(part => part.id));
+    for (const checkbox of batchParts.querySelectorAll('input')) checkbox.checked = picked.has(checkbox.dataset.partId);
+    if (context.parts.length > VIDEO_BATCH_LIMIT) setStatus(`每批最多 ${VIDEO_BATCH_LIMIT} 项，已选择前 ${VIDEO_BATCH_LIMIT} 项`);
+    syncControls();
+  });
+  button('select-none').addEventListener('click', () => {
+    picked.clear();
+    for (const checkbox of batchParts.querySelectorAll('input')) checkbox.checked = false;
+    syncControls();
+  });
+  button('refresh').addEventListener('click', () => void ensureContext({ force: true }));
+  for (const kind of ['video', 'audio', 'merge', 'subtitle', 'danmaku']) {
+    button(kind).addEventListener('click', () => handleStart(kind));
+  }
+  button('batch').addEventListener('click', () => handleStart(query('[data-batch-kind]').value, true));
+  button('links').addEventListener('click', () => void copyFiles(false));
+  button('command').addEventListener('click', () => void copyFiles(true));
+  button('cancel').addEventListener('click', () => active?.abort());
+  button('retry').addEventListener('click', () => void runJobs(lastJob));
+  button('clear-token').addEventListener('click', () => {
+    prefs.token = '';
+    tokenInput.value = '';
+    savePrefs();
+    setStatus('已清除 RPC 密钥');
+  });
+  button('save-rpc').addEventListener('click', () => {
+    try {
+      prefs.endpoint = validateVideoRpcEndpoint(endpointInput.value.trim());
+      prefs.dir = dirInput.value.trim();
+      prefs.token = tokenInput.value || prefs.token;
+      tokenInput.value = '';
+      savePrefs();
+      setStatus('已保存 RPC 设置');
+    } catch (error) {
+      setStatus(error.message);
+    }
+  });
+
+  return {
+    open: () => void ensureContext(),
+    openSettings() {
+      const details = query('[data-advanced]');
+      details.open = true;
+      details.querySelector('summary').focus();
+    },
+    setRoute(nextRoute, open) {
+      if (route?.href === nextRoute?.href) return;
+      generation++;
+      resourceRequest?.abort();
+      active?.abort();
+      active = null;
+      lastJob = null;
+      if (nextRoute?.type === 'cheese') formatSelect.value = 'dash';
+      else if (route?.type === 'cheese') formatSelect.value = 'mp4';
+      route = nextRoute;
+      context = null;
+      loadingContext = false;
+      loadingTracks = false;
+      streams = null;
+      subtitles = [];
+      subtitlePartId = null;
+      picked.clear();
+      results.replaceChildren();
+      results.hidden = true;
+      renderParts();
+      renderTracks();
+      setStatus('');
+      if (open) void ensureContext();
+    },
+  };
+}
+
+
   // ==================== ui/video-settings.js ====================
 const VIDEO_SETTINGS_CSS = `
-  :host {
-    position: fixed;
-    right: max(22px, env(safe-area-inset-right));
-    bottom: max(28px, env(safe-area-inset-bottom));
-    z-index: 99900;
-  }
-  .bsm-video-ui .bsm-launcher {
-    position: static;
-    font-family: inherit;
-  }
   .bsm-video-settings-panel {
-    position: absolute;
-    right: 0;
-    bottom: calc(100% + 12px);
+    position: fixed;
+    z-index: 99901;
     display: grid;
-    gap: 8px;
-    width: min(248px, calc(100vw - 44px));
-    padding: 14px;
+    grid-template-rows: auto minmax(0, 1fr);
+    width: min(var(--bsm-compact-panel-width), calc(100% - 16px));
+    max-height: calc(100dvh - 16px);
+    overflow: hidden;
     background: var(--bsm-surface);
     border: 1px solid var(--bsm-border);
     border-radius: 16px;
     box-shadow: var(--bsm-shadow);
   }
+  .bsm-video-tool-header {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 7px 10px;
+    border-bottom: 1px solid var(--bsm-border);
+  }
+  .bsm-video-tool-header h2 { flex: 1; }
+  .bsm-video-tool-body { display: grid; align-content: start; gap: 12px; overflow: auto; padding: 12px 14px 14px; }
   .bsm-video-settings-panel h2 { font-size: 14px; font-weight: 700; }
-  .bsm-video-settings-panel label, .bsm-video-settings-panel input { cursor: pointer; }
-  @media (prefers-reduced-motion: reduce) {
-    .bsm-video-ui .bsm-launcher { transition: none; }
-    .bsm-video-ui .bsm-launcher:hover { transform: none; }
+  .bsm-video-settings-panel label, .bsm-video-settings-panel input[type="checkbox"] { cursor: pointer; }
+  .bsm-video-context, .bsm-video-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .bsm-video-context { justify-content: space-between; gap: 8px; }
+  .bsm-video-context strong { flex: 1 1 190px; overflow-wrap: anywhere; }
+  .bsm-video-fields, .bsm-video-feedback, .bsm-video-display { display: grid; gap: 8px; }
+  .bsm-video-fields { margin: 0; padding: 0; border: 0; min-width: 0; }
+  .bsm-video-fields label { min-width: 0; }
+  .bsm-video-fields label > :is(select, input:not([type="checkbox"])) { display: block; width: 100%; margin-top: 4px; }
+  .bsm-video-note { color: var(--bsm-text-2); margin: 0; font-size: 12px; overflow-wrap: anywhere; }
+  .bsm-video-note:empty, .bsm-video-actions:not(:has(button:not([hidden]))) { display: none; }
+  .bsm-video-captions, .bsm-video-details { border-top: 1px solid var(--bsm-border); padding-top: 8px; }
+  .bsm-video-captions { display: grid; gap: 8px; }
+  .bsm-video-details > :not(summary), .bsm-video-details [data-rpc] > * { margin-top: 8px; }
+  .bsm-video-details [data-rpc] > label { display: block; }
+  .bsm-video-details summary { cursor: pointer; font-weight: 600; }
+  .bsm-video-parts, .bsm-video-results {
+    border-radius: 8px;
+    background: var(--bsm-surface-2);
+    max-height: 136px;
+    overflow: auto;
+    padding: 6px 8px;
+    margin: 0;
+    overflow-wrap: anywhere;
+  }
+  .bsm-video-parts label { display: flex; align-items: baseline; gap: 6px; padding: 3px 0; }
+  .bsm-video-results { padding-left: 26px; }
+  .bsm-video-results [data-status="failed"] { color: var(--bsm-text); font-weight: 600; }
+  .bsm-video-feedback progress { width: 100%; height: 8px; accent-color: var(--bsm-blue); }
+  .bsm-video-sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  @media (max-width: 360px) {
+    .bsm-video-fields .bsm-form-grid { grid-template-columns: minmax(0, 1fr); }
   }
 `;
 
-function startVideoSettings(watchRouteChanges, { refreshIpLocations, refreshBvid }) {
+function startVideoSettings(watchRouteChanges, { openBlockRules }) {
   const host = document.createElement('div');
   host.id = 'bsm-video-settings';
-  const root = host.attachShadow({ mode: 'open' });
+  const root = host.attachShadow({ mode: 'closed' });
   root.innerHTML = `
-    <style>${BSM_COMMON_STYLES}${VIDEO_SETTINGS_CSS}</style>
+    <style>${BSM_STYLES}${VIDEO_SETTINGS_CSS}</style>
     <div class="bsm-root bsm-video-ui">
-      <button type="button" class="bsm-launcher" aria-expanded="false" aria-controls="video-display-settings">
-        ${ICONS.settings} 视频设置
+      <button type="button" class="bsm-launcher bsm-dock-launcher" aria-label="打开视频工具"
+        aria-expanded="false" aria-controls="bsm-video-tool" title="打开视频工具（Alt+M） · 拖动可贴边收起">
+        ${ICONS.download}<span class="bsm-dock-label">视频工具</span>
       </button>
-      <section class="bsm-video-settings-panel" id="video-display-settings" aria-labelledby="video-display-title" hidden>
-        <h2 id="video-display-title">视频显示</h2>
-        <label class="bsm-switch-row">显示评论 IP 属地 <input type="checkbox" name="showVideoIpLocation"></label>
-        <label class="bsm-switch-row">显示 BV 号 <input type="checkbox" name="showVideoBvid"></label>
+      <section class="bsm-video-settings-panel" id="bsm-video-tool"
+        aria-labelledby="bsm-video-tool-title" role="dialog" hidden>
+        <header class="bsm-video-tool-header">
+          <button type="button" class="bsm-dock-grip" aria-label="移动视频工具面板" title="拖动面板或使用方向键 · Home / End 贴边"></button>
+          <h2 id="bsm-video-tool-title">视频工具</h2>
+          ${floatingPanelActions('视频工具')}
+        </header>
+        <div class="bsm-video-tool-body">
+          <div data-video-tabs></div>
+          <div data-video-download></div>
+          <div class="bsm-video-display" data-video-block hidden></div>
+          <div data-video-settings hidden></div>
+        </div>
       </section>
     </div>
   `;
-  const applyTheme = bindBsmTheme(root.querySelector('.bsm-root'));
-  const button = root.querySelector('button');
+  bindBsmTheme(root.querySelector('.bsm-root'));
+  const launcher = root.querySelector('.bsm-launcher');
   const panel = root.querySelector('section');
-  const inputs = root.querySelectorAll('input');
-  const setOpen = (open) => {
-    panel.hidden = !open;
-    button.setAttribute('aria-expanded', String(open));
-    if (open) {
-      applyTheme();
-      const settings = settingsStore.getAll();
-      for (const input of inputs) input.checked = settings[input.name];
-    }
-  };
+  const title = root.querySelector('h2');
+  const closeButton = root.querySelector('[data-panel-close]');
+  const settingsButton = root.querySelector('[data-panel-settings]');
+  const downloadView = root.querySelector('[data-video-download]');
+  const settingsView = root.querySelector('[data-video-settings]');
+  const blocker = root.querySelector('[data-video-block]');
+  const refreshBlock = mountVideoBlockPanel(blocker, openBlockRules);
+  const download = createVideoDownloadPanel(downloadView);
+  const tabs = createSegmentedTabs({
+    ariaLabel: '视频工具选项',
+    tabs: [
+      { id: 'download', label: '下载' },
+      { id: 'block', label: '屏蔽' },
+    ],
+    onChange: syncTab,
+  });
+  const tabHost = root.querySelector('[data-video-tabs]');
+  tabHost.append(tabs.el);
+  let downloadAvailable = false;
+  let showingSettings = false;
+  const syncSettings = mountSharedSettings(settingsView, {
+    openDownloadSettings() {
+      tabs.setActive('download', { silent: true });
+      showSettings(false);
+      download.openSettings();
+    },
+  });
 
-  button.addEventListener('click', () => setOpen(panel.hidden));
-  root.addEventListener('keydown', (event) => {
+  function syncTab() {
+    const active = tabs.getActive();
+    if (panel.hidden) return;
+    downloadView.hidden = showingSettings || active !== 'download';
+    blocker.hidden = showingSettings || active !== 'block';
+    if (!downloadView.hidden) download.open();
+    if (!blocker.hidden) refreshBlock();
+  }
+
+  function showSettings(show) {
+    showingSettings = show;
+    settingsView.hidden = !show;
+    tabHost.hidden = show || !downloadAvailable;
+    settingsButton.setAttribute('aria-pressed', String(show));
+    title.textContent = show ? '视频工具设置' : '视频工具';
+    if (show) syncSettings();
+    syncTab();
+    dock.refresh();
+  }
+  function openPanel(settings = false) {
+    if (!host.isConnected) return;
+    panel.hidden = false;
+    launcher.setAttribute('aria-expanded', 'true');
+    showSettings(settings);
+    (settings ? settingsButton : closeButton).focus();
+  }
+  function closePanel(restoreFocus = true) {
+    if (panel.hidden) return;
+    panel.hidden = true;
+    launcher.setAttribute('aria-expanded', 'false');
+    if (restoreFocus) launcher.focus();
+  }
+  const dock = createFloatingDock({
+    launcher,
+    panel,
+    grip: root.querySelector('.bsm-dock-grip'),
+    isOpen: () => !panel.hidden,
+    onDock: closePanel,
+  });
+
+  launcher.addEventListener('click', () => {
+    if (panel.hidden) openPanel();
+    else closePanel();
+  });
+  closeButton.addEventListener('click', () => closePanel());
+  settingsButton.addEventListener('click', () => showSettings(!showingSettings));
+  root.addEventListener('keydown', event => {
+    if (event.altKey && isEditableKeyboardTarget(event.target)) event.stopPropagation();
     if (event.key !== 'Escape' || panel.hidden) return;
+    event.preventDefault();
     event.stopPropagation();
-    setOpen(false);
-    button.focus();
+    closePanel();
   });
-  document.addEventListener('click', (event) => {
-    if (!panel.hidden && !event.composedPath().includes(host)) setOpen(false);
-  });
-  panel.addEventListener('change', ({ target }) => {
-    settingsStore.set(target.name, target.checked);
-    if (target.name === 'showVideoIpLocation') refreshIpLocations?.();
-    else refreshBvid();
+  document.addEventListener('pointerdown', event => {
+    if (event.isTrusted && !event.composedPath().includes(host)) closePanel(false);
   });
 
-  const syncRoute = () => {
-    if (getBsmVideoPath(location.hostname, location.pathname)) {
+  const syncVideoToolRoute = () => {
+    const hasVideoTool = getFloatingToolForPage(location.href) === 'video';
+    const route = hasVideoTool ? getDownloadRoute(location.href) : null;
+    if (route && !downloadAvailable) tabs.setActive('download', { silent: true });
+    downloadAvailable = Boolean(route);
+    settingsView.querySelector('[data-download-settings]').hidden = !downloadAvailable;
+    if (!downloadAvailable) tabs.setActive('block', { silent: true });
+    download.setRoute(route, !panel.hidden && !showingSettings && tabs.getActive() === 'download');
+    if (hasVideoTool) {
       if (!host.isConnected) document.body.append(host);
+      showSettings(showingSettings);
     } else {
-      setOpen(false);
+      closePanel(false);
       host.remove();
     }
   };
-  watchRouteChanges(syncRoute);
-  syncRoute();
+  watchRouteChanges(syncVideoToolRoute);
+  syncVideoToolRoute();
+  return {
+    open: openPanel,
+    close: closePanel,
+    isOpen: () => !panel.hidden,
+    openSettings: () => openPanel(true),
+    focusLauncher: () => launcher.focus(),
+  };
 }
 
 
@@ -14637,6 +17800,7 @@ function startSpaceManager() {
   const workbench = createWorkbench();
   if (typeof GM_registerMenuCommand === 'function') {
     GM_registerMenuCommand('打开空间管理器', () => workbench.open());
+    GM_registerMenuCommand('内容屏蔽', () => workbench.open('block'));
     GM_registerMenuCommand('收藏管理', () => workbench.open('favorites', { tab: 'list' }));
     GM_registerMenuCommand('收藏 AI 分组', () => workbench.open('favorites', { tab: 'ai' }));
     GM_registerMenuCommand('收藏按分区分类', () => workbench.open('favorites', { tab: 'zones' }));
@@ -14648,25 +17812,78 @@ function startSpaceManager() {
   if (settingsStore.get('enableNativeFollowInfiniteScroll')) startNativeFollowPager();
   startNativeQuickUnfollow();
   watchSpaceRouteChanges(workbench);
+  return workbench;
+}
+
+function bindFloatingToolCommands(getTool) {
+  if (typeof GM_registerMenuCommand === 'function') {
+    GM_registerMenuCommand('打开脚本设置', () => getTool()?.openSettings());
+  }
+  window.addEventListener('keydown', event => {
+    if (event.defaultPrevented || event.repeat || !event.altKey || event.ctrlKey || event.metaKey || event.shiftKey
+      || (event.code !== 'KeyM' && event.key?.toLowerCase() !== 'm') || isEditableKeyboardTarget(event.target)) return;
+    if (document.querySelector('#bsm-root :is(.bsm-modal-overlay, .bsm-drawer-overlay)')) return;
+    const tool = getTool();
+    if (!tool) return;
+    event.preventDefault();
+    if (tool.isOpen()) tool.close();
+    else tool.open();
+  });
 }
 
 function startUserscript() {
-  if (location.hostname === 'space.bilibili.com') {
-    startSpaceManager();
-  } else if (location.hostname === 'www.bilibili.com') {
-    let refreshBvid;
+  startContentBlock(watchPageRouteChanges);
+  if (window.top !== window.self) return;
+  if (getFloatingToolForPage(location.href) === 'space') {
+    const workbench = startSpaceManager();
+    bindFloatingToolCommands(() => workbench);
+    return;
+  }
+  let blockWorkbench;
+  let videoTool;
+  let refreshBvid;
+  let pageTool = getFloatingToolForPage(location.href);
+  const getBlockWorkbench = () => (
+    blockWorkbench ||= createWorkbench({ blockOnly: true, hideLauncher: getFloatingToolForPage(location.href) !== 'block' })
+  );
+  const syncBlockLauncher = () => {
+    const next = getFloatingToolForPage(location.href);
+    if (next !== pageTool && next !== 'block') blockWorkbench?.close(false);
+    pageTool = next;
+    if (pageTool === 'block') getBlockWorkbench();
+    blockWorkbench?.setLauncherVisible(pageTool === 'block');
+  };
+  const openBlockRules = () => {
+    const current = getFloatingToolForPage(location.href);
+    if (!current) return;
+    videoTool?.close(false);
+    getBlockWorkbench().open('block', { returnFocus: current === 'video' ? videoTool?.focusLauncher : null });
+  };
+  syncBlockLauncher();
+  watchPageRouteChanges(syncBlockLauncher);
+  if (typeof GM_registerMenuCommand === 'function') GM_registerMenuCommand('内容屏蔽', openBlockRules);
+  if (location.hostname === 'www.bilibili.com') {
     const startVideo = () => {
       refreshBvid = startVideoBvid(watchPageRouteChanges, () => settingsStore.get('showVideoBvid'));
     };
-    startVideoSettings(watchPageRouteChanges, {
-      refreshIpLocations,
-      refreshBvid: () => refreshBvid?.(),
-    });
+    videoTool = startVideoSettings(watchPageRouteChanges, { openBlockRules });
     if (document.readyState === 'complete') startVideo();
     else window.addEventListener('load', startVideo, { once: true });
+    watchSettingsChange((current, previous) => {
+      if (current.showVideoIpLocation !== previous.showVideoIpLocation) refreshIpLocations?.();
+      if (current.showVideoBvid !== previous.showVideoBvid) refreshBvid?.();
+    });
   }
+  bindFloatingToolCommands(() => {
+    const current = getFloatingToolForPage(location.href);
+    if (!current) return null;
+    if (current === 'block' || blockWorkbench?.isOpen()) return getBlockWorkbench();
+    return videoTool;
+  });
 }
 
+startContentBlockStorageSync();
+startContentBlockResponse(watchPageRouteChanges);
 const refreshIpLocations = startIpLocations(watchPageRouteChanges, () => settingsStore.get('showVideoIpLocation'));
 if (document.readyState === 'interactive' || document.readyState === 'complete') startUserscript();
 else document.addEventListener('DOMContentLoaded', startUserscript, { once: true });

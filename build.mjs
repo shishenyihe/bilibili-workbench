@@ -3,6 +3,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { BSM_VERSION } from './src/core/utils.js';
 import { getIpLocationMatches } from './src/modules/ip-location-routes.js';
+import { CONTENT_BLOCK_EXCLUDES, CONTENT_BLOCK_MATCHES } from './src/modules/content-block.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SRC_DIR = path.join(__dirname, 'src');
@@ -33,30 +34,52 @@ const MODULE_ORDER = [
   'ui/views/fav-classifier-panels.js',
   'ui/views/fav-manager-view.js',
   'ui/views/fav-fix-view.js',
+  'ui/views/shared-settings-view.js',
   'ui/views/settings-view.js',
+  'modules/content-block-rules.js',
+  'modules/content-block.js',
+  'modules/content-block-response.js',
+  'ui/views/content-block-view.js',
+  'ui/floating-dock.js',
   'ui/shell.js',
   'modules/ip-location-routes.js',
   'modules/ip-location-comments.js',
   'modules/ip-location.js',
   'modules/video-bvid.js',
+  'modules/video-download.js',
+  'modules/video-download-files.js',
+  'modules/video-download-merge.js',
+  'modules/video-download-queue.js',
+  'ui/video-download-panel.js',
   'ui/video-settings.js',
   'main.js',
 ];
 
 export function buildUserscriptHeader({ localUrl } = {}) {
   const name = localUrl ? '本地开发自动同步版' : '关注管理 + 收藏管理 + 失效修复 + 智能分类';
-  const matches = getIpLocationMatches().map(pattern => `// @match        ${pattern}`).join('\n');
+  const matches = [...new Set([...getIpLocationMatches(), ...CONTENT_BLOCK_MATCHES])]
+    .map(pattern => `// @match        ${pattern}`).join('\n');
+  const excludes = CONTENT_BLOCK_EXCLUDES.map(pattern => `// @exclude      ${pattern}`).join('\n');
   const requireLine = localUrl ? `// @require      ${localUrl}\n` : '';
   return `// ==UserScript==
 // @name         [Bilibili] 空间全能管理器 (${name})
 // @namespace    bilibili-space-manager
 // @version      ${BSM_VERSION}
-// @description  B 站关注与收藏管理、失效修复、智能分类、视频 BV 号与评论 IP 属地
+// @description  B 站关注与收藏管理、失效修复、智能分类、视频下载、内容屏蔽、BV 号与评论 IP 属地
 // @author       Bilibili Space Manager Contributors
 // @license      GPL-3.0-or-later
 ${matches}
+${excludes}
 // @connect      api.bilibili.com
 // @connect      api.vc.bilibili.com
+// @connect      bilivideo.com
+// @connect      bilivideo.cn
+// @connect      hdslb.com
+// @connect      www.bilibili.com
+// @connect      localhost
+// @connect      127.0.0.1
+// @connect      [::1]
+// @connect      cdn.jsdelivr.net
 // @connect      biliplus.com
 // @connect      www.biliplus.com
 // @connect      jijidown.com
@@ -68,6 +91,7 @@ ${matches}
 // @grant        GM_setClipboard
 // @grant        GM_openInTab
 // @grant        GM_notification
+// @grant        GM_addValueChangeListener
 // @grant        GM_getValue
 // @grant        GM_setValue
 // @grant        GM_deleteValue
