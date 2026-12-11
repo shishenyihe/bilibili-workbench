@@ -1,7 +1,7 @@
 {
-  "name": "bilibili-space-manager",
+  "name": "bilibili-workbench",
   "version": "1.6.2",
-  "description": "Bilibili 空间全能管理器：关注管理、收藏管理、失效/隐藏修复、分区自动分类、AI 分组导入导出与视频下载",
+  "description": "哔哩工作台（Bili Workbench）：关注与收藏管理、失效视频修复、视频下载和内容屏蔽",
   "type": "module",
   "private": true,
   "scripts": {
