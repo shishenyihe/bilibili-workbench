@@ -56,6 +56,10 @@ test('本地同步脚本匹配发布包的页面和启动时机，并保留本�
   const rules = header => header.match(/^\/\/ @(?:match|run-at|grant|connect) .*$/gm);
   assert.deepEqual(rules(local), rules(release));
   assert.match(local, /\(本地开发自动同步版\)/);
+  assert.match(release, /^\/\/ @name +\[Bilibili\] 空间全能管理器 \(关注管理 \+ 收藏管理 \+ 失效修复 \+ 智能分类\)$/m);
+  assert.match(release, /^\/\/ @name:zh-CN +哔哩工作台（Bili Workbench）$/m);
+  assert.match(release, /^\/\/ @namespace +bilibili-space-manager$/m);
+  assert.doesNotMatch(local, /@name:zh-CN/);
   assert.ok(local.includes(`// @require      ${url}`));
   assert.match(local, /@run-at +document-start/);
 });

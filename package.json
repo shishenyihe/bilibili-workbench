@@ -1,6 +1,6 @@
 {
   "name": "bilibili-workbench",
-  "version": "1.6.2",
+  "version": "1.6.3",
   "description": "哔哩工作台（Bili Workbench）：关注与收藏管理、失效视频修复、视频下载和内容屏蔽",
   "type": "module",
   "private": true,

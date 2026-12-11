@@ -61,9 +61,10 @@ export function buildUserscriptHeader({ localUrl } = {}) {
     .map(pattern => `// @match        ${pattern}`).join('\n');
   const excludes = CONTENT_BLOCK_EXCLUDES.map(pattern => `// @exclude      ${pattern}`).join('\n');
   const requireLine = localUrl ? `// @require      ${localUrl}\n` : '';
+  const localizedName = localUrl ? '' : '// @name:zh-CN   哔哩工作台（Bili Workbench）\n';
   return `// ==UserScript==
 // @name         [Bilibili] 空间全能管理器 (${name})
-// @namespace    bilibili-space-manager
+${localizedName}// @namespace    bilibili-space-manager
 // @version      ${BSM_VERSION}
 // @description  B 站关注与收藏管理、失效修复、智能分类、视频下载、内容屏蔽、BV 号与评论 IP 属地
 // @author       Bilibili Space Manager Contributors

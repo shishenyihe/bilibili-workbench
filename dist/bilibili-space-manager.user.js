@@ -1,7 +1,8 @@
 // ==UserScript==
 // @name         [Bilibili] 空间全能管理器 (关注管理 + 收藏管理 + 失效修复 + 智能分类)
+// @name:zh-CN   哔哩工作台（Bili Workbench）
 // @namespace    bilibili-space-manager
-// @version      1.6.2
+// @version      1.6.3
 // @description  B 站关注与收藏管理、失效修复、智能分类、视频下载、内容屏蔽、BV 号与评论 IP 属地
 // @author       Bilibili Space Manager Contributors
 // @license      GPL-3.0-or-later
@@ -211,7 +212,7 @@ function md5(input) {
 
   // ==================== core/utils.js ====================
 const BVID_PATTERN = /^BV[0-9A-Za-z]{10}$/;
-const BSM_VERSION = '1.6.2';
+const BSM_VERSION = '1.6.3';
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
