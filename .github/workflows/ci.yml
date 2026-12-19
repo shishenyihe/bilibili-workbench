@@ -1,0 +1,40 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Test & Build Check
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Run unit tests
+        run: npm test
+
+      - name: Rebuild userscript bundle
+        run: npm run build
+
+      - name: Syntax check dist bundle
+        run: node --check dist/bilibili-space-manager.user.js
+
+      - name: Verify dist bundle matches src
+        run: |
+          if ! git diff --exit-code dist/bilibili-space-manager.user.js; then
+            echo "::error::dist/bilibili-space-manager.user.js 与 src/ 重新构建结果不一致，请先运行 npm run build 并提交更新后的产物。"
+            exit 1
+          fi
