@@ -1,6 +1,6 @@
 import { formatDate, getCSRFToken, randomSleep } from '../core/utils.js';
 import { assignClassificationFields, getZoneNameByTid } from '../core/zones.js';
-import { favFixCache, settingsStore, videoDetailCache } from '../core/storage.js';
+import { favExportCache, favFixCache, settingsStore, videoDetailCache } from '../core/storage.js';
 import { biliPostForm } from '../core/http.js';
 import {
   adaptiveCopyOrMove,
@@ -202,6 +202,11 @@ export async function scanMultipleFolders(
     useMainZone = true,
     controller = null,
     onProgress = null,
+    cache = null,          // resume support; defaults to favExportCache for full exports
+    resume = false,
+    rateLimitBackoff = 2000,
+    maxRateLimitBackoff = 30000,
+    onRateLimit = null,
   } = {},
 ) {
   const results = [];
@@ -209,9 +214,17 @@ export async function scanMultipleFolders(
     if (controller) await controller.waitIfPaused();
     const folder = folders[i];
     const read = await getFavVideos(folder.id, {
+      folderTitle: folder.title || '',
       pageSize: settingsStore.get('fetchPageSize') || 20,
       maxCount: Infinity,
       controller,
+      cache,
+      resume,
+      rateLimitBackoff,
+      maxRateLimitBackoff,
+      onRateLimit: onRateLimit
+        ? (info) => onRateLimit({ ...info, folderTitle: folder.title })
+        : null,
       onProgress: (p) => {
         if (onProgress) {
           onProgress({
@@ -220,6 +233,8 @@ export async function scanMultipleFolders(
             folderTitle: folder.title,
             videoCurrent: p.current,
             videoTotal: p.total,
+            page: p.page,
+            fromCache: p.fromCache,
           });
         }
       },
@@ -236,7 +251,7 @@ export async function scanMultipleFolders(
       folderTitle: folder.title,
       useMainZone,
     });
-    results.push({ folder, videos: decorated });
+    results.push({ folder, videos: decorated, resumedPages: read.resumedPages });
     await randomSleep(400, 700);
   }
   return results;
@@ -353,52 +368,135 @@ export async function exportAllFolders({
   useMainZone = true,
   controller = null,
   onProgress = null,
+  resume = false,           // reuse pages cached from a previous failed run
+  cache = favExportCache,   // set null to disable incremental progress
+  partialOnError = false,   // return a partial file instead of throwing on failure
+  rateLimitBackoff = 2000,
+  maxRateLimitBackoff = 30000,
+  onRateLimit = null,
 } = {}) {
   const targetFolders = folders && folders.length ? folders : await getUserFavLists(mid, { force: true });
-  const scanned = await scanMultipleFolders(targetFolders, {
-    fetchDetails: includeDetails,
-    useMainZone,
-    controller,
-    onProgress,
-  });
+  const targetFolderMap = new Map(targetFolders.map((f) => [String(f.id), f]));
+  const pageSize = settingsStore.get('fetchPageSize') || 20;
+  const cacheMeta = { mid: mid == null ? '' : String(mid), pageSize };
+
+  let effectiveResume = Boolean(resume);
+  if (cache) {
+    const existing = cache.get?.() || null;
+    const hasMetaFields = existing && (existing.mid != null || existing.pageSize != null || existing.savedAt != null);
+    const compatible = !existing
+      ? false
+      : typeof cache.isCompatible === 'function' && (cache === favExportCache || hasMetaFields)
+        ? cache.isCompatible(existing, cacheMeta)
+        : true;
+    if (!resume || (existing && !compatible)) {
+      try { cache.clear?.(); } catch { /* ignore */ }
+      effectiveResume = false;
+    }
+  }
+
+  const scopedCache = cache
+    ? {
+        get: () => cache.get?.() || null,
+        getPages: (fid) => cache.getPages?.(fid) || null,
+        putPage: (fid, title, pn, medias) => cache.putPage(fid, title, pn, medias, cacheMeta),
+        clear: () => cache.clear?.(),
+      }
+    : null;
+
+  let scanError = null;
+  let scanned = [];
+  try {
+    scanned = await scanMultipleFolders(targetFolders, {
+      fetchDetails: includeDetails,
+      useMainZone,
+      controller,
+      cache: scopedCache,
+      resume: effectiveResume,
+      rateLimitBackoff,
+      maxRateLimitBackoff,
+      onRateLimit,
+      onProgress,
+    });
+  } catch (err) {
+    if (err?.message === 'TASK_CANCELLED') throw err;
+    scanError = err;
+    if (!partialOnError) throw err;
+    // Rebuild only folders belonging to this export target so stale/other-account
+    // cache entries never leak into the partial file.
+    const cached = cache ? cache.get() : null;
+    scanned = (cached?.folders || [])
+      .filter((cf) => targetFolderMap.has(String(cf.id)))
+      .map((cf) => {
+        const original = targetFolderMap.get(String(cf.id));
+        const orderedPages = typeof cache.getPages === 'function'
+          ? (cache.getPages(cf.id) || [])
+          : Object.keys(cf.pages || {})
+              .map((pn) => ({ pn: Number(pn), medias: cf.pages[pn] }))
+              .sort((a, b) => a.pn - b.pn);
+        const medias = orderedPages.flatMap((p) => (Array.isArray(p.medias) ? p.medias : []));
+        const resolvedTitle = original?.title || cf.title || '收藏夹';
+        return {
+          folder: original || { id: cf.id, title: resolvedTitle },
+          videos: decorateFavVideos(medias, { folderId: cf.id, folderTitle: resolvedTitle, useMainZone }),
+          _fromCache: true,
+        };
+      });
+  }
 
   const allVideos = scanned.flatMap((s) => s.videos);
-
-  if (includeTags && allVideos.length) {
-    await readTagsForExport(allVideos, {
-      controller,
-      onProgress: (p) => {
-        if (onProgress) {
-          onProgress({
-            stage: 'tags',
-            videoCurrent: p.current,
-            videoTotal: p.total,
-            folderTotal: targetFolders.length,
-          });
-        }
-      },
-    });
+  try {
+    if (!scanError && includeTags && allVideos.length) {
+      await readTagsForExport(allVideos, {
+        controller,
+        onProgress: (p) => {
+          if (onProgress) {
+            onProgress({
+              stage: 'tags',
+              videoCurrent: p.current,
+              videoTotal: p.total,
+              folderTotal: targetFolders.length,
+            });
+          }
+        },
+      });
+    }
+  } catch (err) {
+    if (err?.message === 'TASK_CANCELLED') throw err;
+    if (!partialOnError) throw err;
+    scanError = scanError || err;
   }
 
   const stamp = new Date().toISOString().slice(0, 10);
+  const partial = Boolean(scanError);
+  const suffix = partial ? '_partial' : '';
+  // Keep the cache only when the run was interrupted; a complete export must not
+  // poison the next resume with stale pages.
+  if (!partial && cache) {
+    try { cache.clear(); } catch { /* ignore */ }
+  }
   if (format === 'json') {
     const payload = buildFoldersExportJSON(scanned);
     return {
-      filename: `bilibili_all_favs_${stamp}.json`,
+      filename: `bilibili_all_favs_${stamp}${suffix}.json`,
       mime: 'application/json;charset=utf-8',
       content: JSON.stringify(payload, null, 2),
       folderCount: scanned.length,
       videoCount: allVideos.length,
+      partial,
+      error: scanError,
     };
   }
 
   const csv = '\uFEFF' + buildCSVText(sortVideosByFavTimeAsc(allVideos), '', { includeFolderName: true });
   return {
-    filename: `bilibili_all_favs_${stamp}.csv`,
+    filename: `bilibili_all_favs_${stamp}${suffix}.csv`,
     mime: 'text/csv;charset=utf-8',
     content: csv,
     folderCount: scanned.length,
     videoCount: allVideos.length,
+    partial,
+    error: scanError,
   };
 }
 
