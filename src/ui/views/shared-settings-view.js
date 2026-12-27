@@ -10,6 +10,7 @@ export function mountSharedSettings(view, { openDownloadSettings } = {}) {
           <option value="auto">跟随系统</option>
           <option value="light">浅色</option>
           <option value="dark">深色</option>
+          <option value="amoled">AMOLED 纯黑</option>
         </select>
       </label>
       <label class="bsm-switch-row">普通视频页显示评论 IP 属地 <input type="checkbox" name="showVideoIpLocation"></label>

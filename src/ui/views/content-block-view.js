@@ -10,6 +10,7 @@ import { createSegmentedTabs, showToast } from '../components.js';
 export function mountContentBlockView(view, { setHeaderTabs, setHeaderStatus }) {
   view.innerHTML = `
     <div class="bsm-view-body bsm-content-block-body">
+      <section class="bsm-section" data-quick-block></section>
       <section data-block-panel="rules">
         <form class="bsm-section" data-rule-form>
           <div class="bsm-form-grid">
@@ -130,8 +131,8 @@ export function mountContentBlockView(view, { setHeaderTabs, setHeaderStatus }) 
   const tabs = createSegmentedTabs({
     ariaLabel: '内容屏蔽选项',
     tabs: [
-      { id: 'rules', label: '规则' }, { id: 'limits', label: '过滤条件' },
-      { id: 'pages', label: '页面设置' }, { id: 'log', label: '屏蔽记录' },
+      { id: 'pages', label: '作用页面' }, { id: 'limits', label: '过滤条件' },
+      { id: 'rules', label: '规则管理' }, { id: 'log', label: '屏蔽记录' },
     ],
     onChange(id) {
       for (const panel of view.querySelectorAll('[data-block-panel]')) panel.hidden = panel.dataset.blockPanel !== id;
@@ -139,6 +140,8 @@ export function mountContentBlockView(view, { setHeaderTabs, setHeaderStatus }) 
     },
   });
   setHeaderTabs(tabs.el);
+  for (const panel of view.querySelectorAll('[data-block-panel]')) panel.hidden = panel.dataset.blockPanel !== 'pages';
+  const refreshQuick = mountVideoBlockPanel(find('[data-quick-block]'), () => tabs.setActive('rules'));
 
   function renderRules() {
     const { rules } = readContentBlock();
@@ -340,8 +343,9 @@ export function mountContentBlockView(view, { setHeaderTabs, setHeaderStatus }) 
   find('[data-clear-log]').onclick = () => { clearContentBlockLog(); renderLog(); };
   watchContentBlock(() => { renderRules(); renderSettings(); });
   return {
-    onOpen() { renderRules(); renderSettings(); if (tabs.getActive() === 'log') renderLog(); },
-    focusSearch() { tabs.setActive('rules'); search.focus(); },
+    onRouteChange: refreshQuick,
+    onOpen() { refreshQuick(); renderRules(); renderSettings(); if (tabs.getActive() === 'log') renderLog(); },
+    focusSearch() { tabs.setActive('rules'); search.focus(); search.select(); return true; },
   };
 }
 

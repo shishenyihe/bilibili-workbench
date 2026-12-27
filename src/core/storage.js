@@ -480,6 +480,7 @@ function normalizeUnfollowHistoryRecord(record) {
   const tagIds = [...new Set(rawTags.map((id) => Number(id)).filter((id) => Number.isInteger(id) && id > 0))];
   return {
     mid,
+    ...(/^[1-9][0-9]*$/.test(String(record.ownerMid)) ? { ownerMid: String(record.ownerMid) } : {}),
     uname: String(record.uname || mid).trim() || mid,
     face: String(record.face || '').trim(),
     sign: String(record.sign || '').trim(),

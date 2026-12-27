@@ -10,6 +10,8 @@ import {
   createFolder, enrichVideoDetails, enrichZonesByPartitions, getFavVideos, getUserFavLists, readTagsForExport,
 } from '../../modules/fav-classifier.js';
 import { fixInvalidVideos } from '../../modules/fav-fix.js';
+import { applyLocalSnapshotsToVideos, favSnapshotStore } from '../../modules/fav-snapshot.js';
+import { batchDownloadQueue } from '../../modules/batch-download.js';
 import { computeRangeSelection } from '../../modules/follow-pager.js';
 import { ICONS } from '../icons.js';
 import {
@@ -17,8 +19,9 @@ import {
   runWorkbenchTask, setWorkbenchOptions, showToast, workbenchButton,
 } from '../components.js';
 import { mountFavAiPanel, mountFavZonePanel } from './fav-classifier-panels.js';
+import { mountFavFixView } from './fav-fix-view.js';
 
-export function mountFavManagerView(view, { getOwner, setHeaderTabs, setHeaderActions, setHeaderStatus }) {
+export function mountFavManagerView(view, { getOwner, openView, setHeaderTabs, setHeaderActions, setHeaderStatus }) {
   view.innerHTML = `
     <div class="bsm-subview" data-subpanel="list">
       <div class="bsm-split-view">
@@ -75,6 +78,7 @@ export function mountFavManagerView(view, { getOwner, setHeaderTabs, setHeaderAc
               <button type="button" class="bsm-btn bsm-btn-sm bsm-btn-ghost" data-clear-sel>清空</button>
             </div>
             <div class="bsm-dock-group">
+              <button type="button" class="bsm-btn bsm-btn-sm bsm-btn-blue" data-push-dl>加入下载队列</button>
               <select class="bsm-select" aria-label="目标收藏夹" data-target></select>
               <button type="button" class="bsm-btn bsm-btn-sm" data-copy>复制</button>
               <button type="button" class="bsm-btn bsm-btn-sm" data-move>移动</button>
@@ -87,6 +91,7 @@ export function mountFavManagerView(view, { getOwner, setHeaderTabs, setHeaderAc
     </div>
     <div class="bsm-subview" data-subpanel="ai" hidden></div>
     <div class="bsm-subview" data-subpanel="zones" hidden></div>
+    <div class="bsm-subview" data-subpanel="fix" hidden></div>
     <div hidden data-header-staging>
       <button type="button" class="bsm-btn bsm-btn-sm" data-scan-zones title="通过 B 站官方分区接口批量补全当前列表的视频分区（带本地缓存）">补全分区</button>
       <button type="button" class="bsm-btn bsm-btn-sm" data-scan>跨夹搜索与去重</button>
@@ -142,15 +147,17 @@ export function mountFavManagerView(view, { getOwner, setHeaderTabs, setHeaderAc
   }
 
   function renderSelection(filtered) {
-    el('selection').textContent = `已选 ${checked.size} 条`;
     const visibleChecked = filtered.filter((item) => checked.has(videoSelectionKey(item))).length;
+    const hiddenCount = checked.size - visibleChecked;
+    el('selection').textContent = `已选 ${checked.size} 条` + (hiddenCount ? ` · 隐藏 ${hiddenCount}` : '');
+    el('visible-only').hidden = !hiddenCount;
     el('select-all').checked = filtered.length > 0 && visibleChecked === filtered.length;
     el('select-all').indeterminate = visibleChecked > 0 && visibleChecked < filtered.length;
     el('selection').classList.toggle('active', onlySelected);
     el('selection').setAttribute('aria-pressed', String(onlySelected));
     el('selection').disabled = !checked.size && !onlySelected;
     el('dock').hidden = !checked.size && !onlySelected;
-    for (const key of ['clear-sel', 'copy', 'move', 'fix', 'delete']) el(key).disabled = !checked.size;
+    for (const key of ['clear-sel', 'copy', 'move', 'push-dl', 'fix', 'delete']) el(key).disabled = !checked.size;
   }
 
   function applyFavSelection(selKey, nextChecked, shiftKey = false, filtered = null) {
@@ -422,6 +429,16 @@ export function mountFavManagerView(view, { getOwner, setHeaderTabs, setHeaderAc
     el('stats').textContent = statusText;
     setWorkbenchOptions(el('zone'), stats.zones.map(({ name, count }) => [name + '（' + count + '）', name]), '全部分区');
     renderFavorites();
+    if (videos.length) {
+      const snapshotRef = videos;
+      void favSnapshotStore.saveValidVideos(snapshotRef).then(async () => {
+        if (!stats.invalidCount || videos !== snapshotRef) return;
+        const snapshots = await favSnapshotStore.getAllMap();
+        if (videos !== snapshotRef) return;
+        videos = applyLocalSnapshotsToVideos(snapshotRef, snapshots);
+        renderFavorites();
+      }).catch(() => showToast('本地快照读取失败', 'warn'));
+    }
   }
 
   function syncClassifierPanels() {
@@ -466,10 +483,25 @@ export function mountFavManagerView(view, { getOwner, setHeaderTabs, setHeaderAc
     setVideos(raw);
   }
 
+  let loadedOwner = '';
+  async function checkFavAccount(expected = loadedOwner) {
+    const mid = await getOwner();
+    if (mid && mid === expected) return mid;
+    checked.clear();
+    renderFavorites();
+    throw new Error('账号已切换，请刷新收藏后重新选择');
+  }
   async function refreshFavorites(controller, progress, selectedId = currentFolderKey || getCurrentFavFidFromURL()) {
     const mid = await getOwner();
+    const nextFolders = await getUserFavLists(mid);
+    if (mid !== loadedOwner) {
+      checked.clear();
+      videos = [];
+      selectedFolder = null;
+    }
+    loadedOwner = mid;
     favAiPanel.setOwner(mid);
-    folders = await getUserFavLists(mid);
+    folders = nextFolders;
     currentFolderKey = selectedId === ALL_FOLDERS_KEY
       ? ALL_FOLDERS_KEY
       : String(folders.find(({ id }) => String(id) === String(selectedId))?.id ?? folders[0]?.id ?? '');
@@ -522,6 +554,7 @@ export function mountFavManagerView(view, { getOwner, setHeaderTabs, setHeaderAc
       const values = await editSelectedFolder(folder);
       if (!values) return;
       await controller.waitIfPaused();
+      await checkFavAccount();
       await editFolder(folder.id, values);
       await refreshFavorites(controller, progress);
     });
@@ -532,6 +565,7 @@ export function mountFavManagerView(view, { getOwner, setHeaderTabs, setHeaderAc
       if (!folder) throw new Error('请先选择收藏夹');
       if (!await confirmDialog('删除收藏夹', `确定删除「${folder.title}」及其中的收藏记录？`, { danger: true })) return;
       await controller.waitIfPaused();
+      await checkFavAccount();
       await deleteFolder(folder.id);
       await refreshFavorites(controller, progress);
     });
@@ -552,29 +586,59 @@ export function mountFavManagerView(view, { getOwner, setHeaderTabs, setHeaderAc
     onDataMutated: (controller, progress) => refreshFavorites(controller, progress),
   });
 
+  let favFixMounted = false;
+  let favFixHeaderNodes = [];
+  let favFixHook = null;
+
+  function ensureFavFixMounted() {
+    if (favFixMounted) return;
+    favFixMounted = true;
+    const fixPanel = view.querySelector('[data-subpanel="fix"]');
+    favFixHook = mountFavFixView(fixPanel, {
+      getOwner,
+      setHeaderActions: (...nodes) => {
+        favFixHeaderNodes = nodes.filter(Boolean);
+        if (activeSubTab === 'fix') syncTopbarActionsForTab();
+      },
+      setHeaderStatus,
+    });
+  }
+
   function syncTopbarActionsForTab() {
     if (!setHeaderActions) return;
     if (activeSubTab === 'list') setHeaderActions(...listHeaderNodes);
-    else setHeaderActions();
+    else if (activeSubTab === 'fix') setHeaderActions(...favFixHeaderNodes);
+    else setHeaderActions(organize.el, el('scan-zones'));
   }
 
   function activateSubTab(tabId) {
-    const resolved = ['list', 'ai', 'zones'].includes(tabId) ? tabId : 'list';
+    const resolved = ['list', 'ai', 'zones', 'fix'].includes(tabId) ? tabId : 'list';
     activeSubTab = resolved;
-    subTabs.setActive(resolved, { silent: true });
+    subTabs.setActive(resolved === 'ai' ? 'zones' : resolved, { silent: true });
+    organize.setActive(resolved, { silent: true });
     for (const panel of view.querySelectorAll('[data-subpanel]')) {
       panel.hidden = panel.dataset.subpanel !== resolved;
     }
+    if (resolved === 'fix') {
+      ensureFavFixMounted();
+      favFixHook?.onOpen?.();
+    } else if (resolved !== 'list') {
+      syncClassifierPanels();
+    }
     syncTopbarActionsForTab();
-    if (resolved !== 'list') syncClassifierPanels();
   }
 
+  const organize = createSegmentedTabs({
+    ariaLabel: '整理方式',
+    tabs: [{id:'zones', label:'按分区分类'}, {id:'ai', label:'AI 分组'}],
+    active: 'zones', onChange: activateSubTab,
+  });
   const subTabs = createSegmentedTabs({
     ariaLabel: '收藏管理子视图',
     tabs: [
       { id: 'list', label: '收藏列表' },
-      { id: 'ai', label: 'AI 分组' },
-      { id: 'zones', label: '按分区分类' },
+      { id: 'zones', label: '整理分类' },
+      { id: 'fix', label: '失效修复' },
     ],
     active: 'list',
     onChange: activateSubTab,
@@ -635,6 +699,17 @@ export function mountFavManagerView(view, { getOwner, setHeaderTabs, setHeaderAc
     }
     renderFavorites();
   };
+  const visibleOnly = document.createElement('button');
+  visibleOnly.type = 'button';
+  visibleOnly.className = 'bsm-btn bsm-btn-sm';
+  visibleOnly.textContent = '仅保留可见项';
+  visibleOnly.setAttribute('data-visible-only', '');
+  el('clear-sel').before(visibleOnly);
+  el('visible-only').onclick = () => {
+    checked = new Set(filteredVideos().map(videoSelectionKey).filter(id => checked.has(id)));
+    onlySelected = false;
+    renderFavorites();
+  };
   el('clear-sel').onclick = () => { checked.clear(); onlySelected = false; lastCheckedKey = ''; renderFavorites(); };
   el('selection').onclick = () => { onlySelected = !onlySelected; renderFavorites(); };
 
@@ -652,6 +727,7 @@ export function mountFavManagerView(view, { getOwner, setHeaderTabs, setHeaderAc
     const values = await editSelectedFolder();
     if (!values) return;
     await controller.waitIfPaused();
+    await checkFavAccount();
     const folder = await createFolder(values.title, values);
     await refreshFavorites(controller, progress, folder.id);
   });
@@ -663,8 +739,10 @@ export function mountFavManagerView(view, { getOwner, setHeaderTabs, setHeaderAc
       if (action !== 'delete' && !tarFid) throw new Error('请选择目标收藏夹');
       if (action !== 'delete' && videos.filter((video) => checked.has(videoSelectionKey(video)))
         .every((video) => String(video._sourceFid) === tarFid)) return showToast('所选视频都已在目标收藏夹');
-      if (!await confirmDialog(label, `确定${label}所选的 ${checked.size} 条视频？`, { danger: action === 'delete' })) return;
-      const mid = await getOwner();
+      const hidden = checked.size - filteredVideos().filter(v => checked.has(videoSelectionKey(v))).length;
+      const target = action === 'delete' ? '' : '至「' + el('target').selectedOptions[0].text + '」';
+      if (!await confirmDialog(label, `确定${label}所选的 ${checked.size} 条视频${target}？其中隐藏 ${hidden} 条。`, { danger: action === 'delete' })) return;
+      const mid = await checkFavAccount();
       const bySource = new Map();
       for (const video of videos) {
         if (!checked.has(videoSelectionKey(video))) continue;
@@ -685,6 +763,17 @@ export function mountFavManagerView(view, { getOwner, setHeaderTabs, setHeaderAc
       await refreshFavorites(controller, progress);
     });
   }
+
+  el('push-dl').onclick = () => {
+    const selected = videos.filter((video) => checked.has(videoSelectionKey(video)) && !video._isInvalid);
+    if (!selected.length) {
+      showToast('请至少选择一条有效视频', 'warn');
+      return;
+    }
+    const added = batchDownloadQueue.addItems(selected);
+    showToast(`已将 ${added} 条视频推送至下载队列`, 'success');
+    openView?.('download', { tab: 'queue' });
+  };
 
   el('fix').onclick = () => runFavoritesTask('修复失效视频', async (controller, progress) => {
     const invalid = videos.filter((video) => checked.has(videoSelectionKey(video)) && video._isInvalid);
@@ -890,6 +979,7 @@ export function mountFavManagerView(view, { getOwner, setHeaderTabs, setHeaderAc
         keep.append(...duplicate.folders.map(({ title, id }) => new Option(title, id)));
         row.append(name, keep, workbenchButton('仅保留所选收藏夹', () => runWorkbenchTask(panel, async () => {
           if (!await confirmDialog('清理重复视频', `确定仅在「${keep.selectedOptions[0].text}」保留该视频？`, { danger: true })) return;
+          await checkFavAccount(owner);
           const targets = duplicate.folders.filter(({ id }) => String(id) !== String(keep.value));
           for (const target of targets) {
             const result = await batchFavOperate({ action: 'delete', srcFid: target.id, aids: [duplicate.avid] });
@@ -917,7 +1007,9 @@ export function mountFavManagerView(view, { getOwner, setHeaderTabs, setHeaderAc
       label: '导出',
       items: ['current-json', 'csv', 'json'].map((key) => ({ node: headerControl(key) })).concat([{ divider: true }, { node: tagsLabel }]),
     }).el;
-    listHeaderNodes = [headerControl('scan-zones'), headerControl('scan'), exportMenu];
+    headerControl('scan-zones');
+    const scan = headerControl('scan');
+    listHeaderNodes = [scan, exportMenu];
     view.querySelector('[data-header-staging]')?.remove();
     syncTopbarActionsForTab();
   }
@@ -928,6 +1020,10 @@ export function mountFavManagerView(view, { getOwner, setHeaderTabs, setHeaderAc
   return {
     onOpen(options) {
       if (options?.tab) activateSubTab(options.tab);
+      const fid = options?.fromRoute && getCurrentFavFidFromURL();
+      if (fid && fid !== currentFolderKey && !view.dataset.busy && folders.some(f => String(f.id) === fid)) {
+        void runFavoritesTask('读取收藏夹', (controller, progress) => refreshFavorites(controller, progress, fid));
+      }
     },
     focusSearch() {
       if (activeSubTab !== 'list') return false;

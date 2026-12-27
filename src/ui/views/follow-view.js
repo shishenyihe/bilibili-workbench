@@ -115,6 +115,7 @@ export function mountFollowView(view, { getOwner, setHeaderTabs, setHeaderAction
           <div class="bsm-view-dock bsm-dock-contextual" data-dock hidden>
             <div class="bsm-dock-group">
               <button type="button" class="bsm-dock-pill" data-selection aria-pressed="false"></button>
+              <button type="button" class="bsm-btn bsm-btn-sm" data-visible-only hidden>仅保留可见项</button>
               <button type="button" class="bsm-btn bsm-btn-sm bsm-btn-ghost" data-clear>清空</button>
             </div>
             <div class="bsm-dock-group" data-manage hidden>
@@ -455,7 +456,8 @@ export function mountFollowView(view, { getOwner, setHeaderTabs, setHeaderAction
     selectAllBox.checked = shown > 0 && visibleChecked === shown;
     selectAllBox.indeterminate = visibleChecked > 0 && visibleChecked < shown;
     const selection = el('selection');
-    selection.textContent = `已选 ${checked.size} / 筛选 ${shown} 人`;
+    el('visible-only').hidden = checked.size === visibleChecked;
+    selection.textContent = `已选 ${checked.size} / 筛选 ${shown} 人` + (checked.size > visibleChecked ? ` · 隐藏 ${checked.size - visibleChecked}` : '');
     selection.classList.toggle('active', onlySelected);
     selection.setAttribute('aria-pressed', String(onlySelected));
     selection.disabled = !checked.size && !onlySelected;
@@ -636,6 +638,13 @@ export function mountFollowView(view, { getOwner, setHeaderTabs, setHeaderAction
     applyLoadedModel(loaded);
   }
 
+  async function checkFollowAccount() {
+    if (getOwner && model.selfUid && String(await getOwner()) === String(model.selfUid)) return;
+    checked.clear();
+    renderFollows();
+    throw new Error('当前登录账号已变更，请刷新关注列表再操作');
+  }
+
   function runFollowTask(label, task, cancellable = false) {
     const controller = cancellable ? createPauseController() : null;
     const progress = createProgressPanel(label, controller);
@@ -658,6 +667,7 @@ export function mountFollowView(view, { getOwner, setHeaderTabs, setHeaderAction
     return runFollowTask('重命名关注分组', async (controller, progress) => {
       const name = await editGroup('重命名关注分组', group?.name || '');
       if (!name) return;
+      await checkFollowAccount();
       await renameFollowGroup(group.tagid, name);
       await refreshFollows(controller, progress);
     });
@@ -666,6 +676,7 @@ export function mountFollowView(view, { getOwner, setHeaderTabs, setHeaderAction
   function handleDeleteGroup(group) {
     return runFollowTask('删除关注分组', async (controller, progress) => {
       if (!await confirmDialog('删除关注分组', '确定删除「' + group.name + '」？', { danger: true })) return;
+      await checkFollowAccount();
       await deleteFollowGroup(group.tagid);
       if (String(currentGroupKey) === String(group.tagid)) currentGroupKey = 'all';
       await refreshFollows(controller, progress);
@@ -831,6 +842,11 @@ export function mountFollowView(view, { getOwner, setHeaderTabs, setHeaderAction
     }
     renderFollows();
   };
+  el('visible-only').onclick = () => {
+    checked = new Set(visibleFollows().map(user => String(user.mid)).filter(id => checked.has(id)));
+    onlySelected = false;
+    renderFollows();
+  };
   el('clear').onclick = () => { checked.clear(); onlySelected = false; lastCheckedMid = ''; renderFollows(); };
   el('invert').onclick = () => {
     for (const { mid } of visibleFollows()) {
@@ -911,6 +927,7 @@ export function mountFollowView(view, { getOwner, setHeaderTabs, setHeaderAction
       const group = el('target').value;
       if (!checked.size || group === '') throw new Error('请选择用户和目标分组');
       if (!await confirmDialog(label, `将处理 ${checked.size} 位用户。`)) return;
+      await checkFollowAccount();
       for (const part of chunkArray([...checked], 50)) await apply(part, [group]);
       await refreshFollows(controller, progress);
     });
@@ -919,6 +936,7 @@ export function mountFollowView(view, { getOwner, setHeaderTabs, setHeaderAction
   el('new').onclick = () => runFollowTask('新建关注分组', async (controller, progress) => {
     const name = await editGroup('新建关注分组');
     if (!name) return;
+    await checkFollowAccount();
     await createFollowGroup(name);
     await refreshFollows(controller, progress);
   });
@@ -926,6 +944,7 @@ export function mountFollowView(view, { getOwner, setHeaderTabs, setHeaderAction
   async function unfollowSelected(users, controller, progress) {
     if (!users.length) throw new Error('请先选择用户');
     if (!await confirmDialog('取消关注', `确定取消关注 ${users.length} 位用户？`, { danger: true })) return;
+    await checkFollowAccount();
     const result = await batchUnfollowUsers(users, {
       onProgress: ({ done, total }) => progress.update(`已处理 ${done}/${total}`, done, total),
     });
@@ -934,6 +953,7 @@ export function mountFollowView(view, { getOwner, setHeaderTabs, setHeaderAction
       .filter((u) => okSet.has(String(u.mid)))
       .map((u) => ({
         mid: String(u.mid),
+        ownerMid: model.selfUid,
         uname: u.uname || String(u.mid),
         face: normalizeImgUrl(u.face || ''),
         sign: u.sign || '',
@@ -968,6 +988,7 @@ export function mountFollowView(view, { getOwner, setHeaderTabs, setHeaderAction
     const label = el('experimental').textContent;
     if (!await confirmDialog(label, `确定处理 ${checked.size} 位用户？`, { danger: model.isSelf })) return;
     const action = model.isSelf ? RELATION_ACT.BLOCK : RELATION_ACT.FOLLOW;
+    await checkFollowAccount();
     const result = await batchModifyRelation([...checked], action, {
       onProgress: ({ done, total }) => progress.update(`已处理 ${done}/${total}`, done, total),
     });
@@ -992,6 +1013,7 @@ export function mountFollowView(view, { getOwner, setHeaderTabs, setHeaderAction
     const pending = uids.filter((id) => id !== model.selfUid && !known.has(id));
     if (!pending.length) return showToast('没有新的 UID 需要关注');
     if (!await confirmDialog('导入关注', `将关注 ${pending.length} 位用户。`)) return;
+    await checkFollowAccount();
     const result = await batchModifyRelation(pending, RELATION_ACT.FOLLOW, {
       onProgress: ({ done, total }) => progress.update(`已处理 ${done}/${total}`, done, total),
     });

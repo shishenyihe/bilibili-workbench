@@ -89,11 +89,13 @@ test('任务锁保留禁用状态，仅锁定可交互子区，并阻止重复�
   assert.equal(container.dataset.busy, undefined);
 });
 
-test('工作台包含内容屏蔽入口，旧的 classifier 缓存回退至 favorites', () => {
-  assert.deepEqual(WORKBENCH_TAB_IDS, ['favorites', 'follow', 'fix', 'block', 'settings']);
+test('工作台包含下载中心与内容过滤入口，旧的 fix/classifier 缓存回退至 favorites', () => {
+  assert.deepEqual(WORKBENCH_TAB_IDS, ['favorites', 'download', 'follow', 'block', 'settings']);
   assert.equal(resolveWorkbenchTab('classifier'), 'favorites');
+  assert.equal(resolveWorkbenchTab('fix'), 'favorites');
   assert.equal(resolveWorkbenchTab('follow'), 'follow');
-  assert.equal(resolveWorkbenchTab('unknown', 'fix'), 'fix');
+  assert.equal(resolveWorkbenchTab('unknown', 'download'), 'download');
+  assert.equal(resolveWorkbenchTab('unknown', 'fix'), 'favorites');
   assert.equal(resolveWorkbenchTab('unknown', 'classifier'), 'favorites');
 });
 

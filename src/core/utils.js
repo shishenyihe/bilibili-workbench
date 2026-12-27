@@ -1,5 +1,5 @@
 export const BVID_PATTERN = /^BV[0-9A-Za-z]{10}$/;
-export const BSM_VERSION = '1.6.3';
+export const BSM_VERSION = '1.7.0';
 
 export function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));

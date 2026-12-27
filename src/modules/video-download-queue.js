@@ -69,5 +69,8 @@ export async function loadVideoQueueFiles(part, settings, signal) {
   if (format !== 'dash' && quality && streams.file?.quality !== quality) {
     throw new Error(`B 站返回的清晰度为 ${streams.file?.label || '未知'}，请调整所选清晰度`);
   }
+  if (format === 'dash' && kind !== 'audio' && !video && streams.video.length) {
+    throw new Error('所选画质不可用，当前可用：' + streams.video.map(track => track.label).join('、'));
+  }
   return selectedVideoDownloadFiles(streams, { format, kind, video, audio, name });
 }

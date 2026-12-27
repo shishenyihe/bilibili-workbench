@@ -1,21 +1,31 @@
+import { downloadTextFile } from '../../core/utils.js';
 import { DEFAULT_SETTINGS, favFixCache, settingsStore, tagCache, upExtendedCache, videoDetailCache, followCacheStore, unfollowHistoryStore } from '../../core/storage.js';
 import { startNativeFavFixer, stopNativeFavFixer } from '../../modules/fav-fix.js';
 import { startNativeFavPager, stopNativeFavPager } from '../../modules/fav-pager.js';
 import { startNativeFollowPager, stopNativeFollowPager } from '../../modules/follow-pager.js';
 import { refreshQuickUnfollowBadge, startNativeQuickUnfollow, stopNativeQuickUnfollow } from '../../modules/follow-quick-unfollow.js';
+import { favSnapshotStore } from '../../modules/fav-snapshot.js';
 import { confirmDialog, runWorkbenchTask, showToast, workbenchButton } from '../components.js';
 import { mountSharedSettings } from './shared-settings-view.js';
 
-export function mountSettingsView(view, { setHeaderActions }) {
+export function mountSettingsView(view, { setHeaderActions, openView }) {
   view.innerHTML = `
     <div class="bsm-view-body">
       <section class="bsm-section">
         <h3>通用设置</h3>
         <div data-shared-settings></div>
       </section>
-      <div data-settings></div>
+      <p class="bsm-muted">以下空间与批量参数调整后，请点击右上角「保存空间设置」。</p><div data-settings></div>
       <section class="bsm-section">
-        <h3>缓存管理</h3>
+        <h3>配置备份与恢复</h3>
+        <div class="bsm-row bsm-wrap">
+          <button type="button" class="bsm-btn bsm-btn-sm" data-export-cfg>导出配置 JSON</button>
+          <button type="button" class="bsm-btn bsm-btn-sm" data-import-cfg>导入配置 JSON</button>
+          <input type="file" accept="application/json,.json" data-import-file hidden>
+        </div>
+      </section>
+      <section class="bsm-section">
+        <h3>缓存与本地快照管理</h3>
         <div class="bsm-stack" data-cache></div>
       </section>
     </div>
@@ -120,10 +130,51 @@ export function mountSettingsView(view, { setHeaderActions }) {
     showToast('已恢复默认设置', 'success');
   });
 
-  function renderCacheControls() {
+  const importInput = view.querySelector('[data-import-file]');
+  view.querySelector('[data-export-cfg]').onclick = () => {
+    const payload = {
+      schema: 'bilibili-workbench-config@1',
+      exportedAt: new Date().toISOString(),
+      settings: settingsStore.getAll(),
+    };
+    const stamp = new Date().toISOString().slice(0, 10);
+    downloadTextFile(`bilibili-workbench-config-${stamp}.json`, JSON.stringify(payload, null, 2), 'application/json;charset=utf-8');
+    showToast('已导出配置 JSON', 'success');
+  };
+  view.querySelector('[data-import-cfg]').onclick = () => importInput.click();
+  importInput.onchange = async () => {
+    const file = importInput.files?.[0];
+    importInput.value = '';
+    if (!file) return;
+    try {
+      const parsed = JSON.parse(await file.text());
+      const incoming = parsed?.settings && typeof parsed.settings === 'object' ? parsed.settings : parsed;
+      if (!incoming || typeof incoming !== 'object') throw new Error('配置文件格式无效');
+      const patch = {};
+      for (const key of Object.keys(DEFAULT_SETTINGS)) {
+        if (Object.prototype.hasOwnProperty.call(incoming, key)) patch[key] = incoming[key];
+      }
+      settingsStore.patch(patch);
+      populateSettings();
+      syncShared();
+      refreshSettingEffects();
+      showToast(`已导入 ${Object.keys(patch).length} 项设置`, 'success');
+    } catch (err) {
+      showToast(`导入失败：${err.message}`, 'error');
+    }
+  };
+
+  async function renderCacheControls() {
     const cacheList = view.querySelector('[data-cache]');
+    const snapshotCount = await favSnapshotStore.count().catch(() => 0);
     cacheList.replaceChildren();
-    for (const [name, count, clear] of [
+    for (const [name, count, clear, extraAction] of [
+      ['本地收藏快照（IndexedDB）', snapshotCount, () => favSnapshotStore.clear(), async () => {
+        const all = await favSnapshotStore.exportJSON();
+        const stamp = new Date().toISOString().slice(0, 10);
+        downloadTextFile(`bilibili-fav-snapshots-${stamp}.json`, all, 'application/json;charset=utf-8');
+        showToast(`已导出 ${JSON.parse(all).items.length} 条快照`, 'success');
+      }],
       ['失效修复', Object.keys(favFixCache.get()).length, () => favFixCache.clear()],
       ['视频详情', videoDetailCache.size(), () => videoDetailCache.clear()],
       ['视频标签', tagCache.size(), () => tagCache.clear()],
@@ -133,20 +184,24 @@ export function mountSettingsView(view, { setHeaderActions }) {
     ]) {
       const row = document.createElement('div');
       row.className = 'bsm-toolbar';
-      row.append(name + (count === null ? '' : '（' + count + ' 条）'), workbenchButton('清除', () => runWorkbenchTask(view, async () => {
+      row.append(name + (count === null ? '' : '（' + count + ' 条）'));
+      if (extraAction) {
+        row.append(workbenchButton('导出', () => runWorkbenchTask(view, extraAction)));
+      }
+      row.append(workbenchButton('清除', () => runWorkbenchTask(view, async () => {
         if (!await confirmDialog('清除缓存', '确定清除「' + name + '」缓存？', { danger: true })) return;
-        clear();
-        renderCacheControls();
+        await clear();
+        await renderCacheControls();
       })));
       cacheList.append(row);
     }
   }
-  const syncShared = mountSharedSettings(view.querySelector('[data-shared-settings]'));
+  const syncShared = mountSharedSettings(view.querySelector('[data-shared-settings]'), { openDownloadSettings: () => openView('download', { tab: 'config' }) });
   populateSettings();
-  renderCacheControls();
+  void renderCacheControls();
   if (setHeaderActions) {
     setHeaderActions(view.querySelector('[data-reset]'), view.querySelector('[data-save]'));
     view.querySelector('[data-setting-actions]').remove();
   }
-  return { onOpen: () => syncShared() };
+  return { onOpen: () => { syncShared(); void renderCacheControls(); } };
 }

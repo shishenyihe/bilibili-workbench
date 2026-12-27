@@ -1,3 +1,4 @@
+import { downloadHistoryStore } from '../modules/batch-download.js';
 import { gmStore } from '../core/storage.js';
 import { copyToClipboard } from '../core/utils.js';
 import { loadVideoDownloadContext, loadVideoDownloadStreams, loadVideoDownloadSubtitles } from '../modules/video-download.js';
@@ -66,7 +67,7 @@ export function createVideoDownloadPanel(view, getCurrentHref = () => location.h
         <button type="button" class="bsm-btn bsm-btn-primary" data-action="batch">开始批量下载</button>
       </details>
       <details class="bsm-video-details" data-advanced>
-        <summary>下载设置</summary>
+        <summary>下载设置</summary><span role="status"></span>
         <label>下载方式 <select class="bsm-select" data-method>
           <option value="browser">浏览器</option><option value="blob">Blob（内存）</option><option value="rpc">本机 aria2 / Motrix</option>
         </select></label>
@@ -93,7 +94,8 @@ export function createVideoDownloadPanel(view, getCurrentHref = () => location.h
       </div>
     </div>
   `;
-  const query = selector => view.querySelector(selector);
+  const advanced = view.querySelector('[data-advanced]');
+  const query = selector => view.querySelector(selector) || advanced.querySelector(selector);
   const button = action => query(`[data-action="${action}"]`);
   const partSelect = query('[data-part]');
   const formatSelect = query('[data-format]');
@@ -125,6 +127,7 @@ export function createVideoDownloadPanel(view, getCurrentHref = () => location.h
   let subtitlePartId;
   let active;
   let lastJob;
+  let deferredRoute;
 
   const selectedPart = () => context?.parts.find(part => part.id === partSelect.value);
   const selectedVideo = () => videoSelect.value === '' ? null : streams?.video[videoSelect.value];
@@ -328,6 +331,7 @@ export function createVideoDownloadPanel(view, getCurrentHref = () => location.h
     };
     const { signal } = controller;
     const settings = group.settings;
+    const sourceHref = route.href;
 
     try {
       const { paused } = await runVideoDownloadQueue(group.jobs, async job => {
@@ -371,7 +375,14 @@ export function createVideoDownloadPanel(view, getCurrentHref = () => location.h
           });
           job.completed.add(file.key);
         }
-      }, { signal, onChange: () => renderJobs(group) });
+      }, { signal, onChange: job => {
+        renderJobs(group);
+        if (job.status === 'done') {
+          const rpc = settings.method === 'rpc' && !['subtitle', 'danmaku', 'merge'].includes(settings.kind);
+          downloadHistoryStore.add({ id: job.part.id + ':' + settings.kind, title: job.name, url: sourceHref,
+            source: '当前视频', submitted: rpc });
+        }
+      } });
       if (group !== lastJob) return;
       const done = group.jobs.filter(job => job.status === 'done').length;
       if (group.captions.size > group.savedCaptions) {
@@ -388,6 +399,11 @@ export function createVideoDownloadPanel(view, getCurrentHref = () => location.h
       if (active === controller) {
         active = null;
         syncControls();
+        if (deferredRoute) {
+          const next = deferredRoute;
+          deferredRoute = null;
+          setRoute(next.route, next.open);
+        }
       }
     }
   }
@@ -480,6 +496,7 @@ export function createVideoDownloadPanel(view, getCurrentHref = () => location.h
     tokenInput.value = '';
     savePrefs();
     setStatus('已清除 RPC 密钥');
+    advanced.querySelector('[role=status]').textContent = '已清除 RPC 密钥';
   });
   button('save-rpc').addEventListener('click', () => {
     try {
@@ -489,41 +506,51 @@ export function createVideoDownloadPanel(view, getCurrentHref = () => location.h
       tokenInput.value = '';
       savePrefs();
       setStatus('已保存 RPC 设置');
+      advanced.querySelector('[role=status]').textContent = '已保存 RPC 设置';
     } catch (error) {
-      setStatus(error.message);
+      advanced.querySelector('[role=status]').textContent = error.message;
     }
   });
 
+  function setRoute(nextRoute, open) {
+    if (active) {
+      deferredRoute = { route: nextRoute, open };
+      return;
+    }
+    if (route?.href === nextRoute?.href) {
+      if (open && !context) void ensureContext();
+      return;
+    }
+    generation++;
+    resourceRequest?.abort();
+    lastJob = null;
+    if (nextRoute?.type === 'cheese') formatSelect.value = 'dash';
+    else if (route?.type === 'cheese') formatSelect.value = 'mp4';
+    route = nextRoute;
+    context = null;
+    loadingContext = false;
+    loadingTracks = false;
+    streams = null;
+    subtitles = [];
+    subtitlePartId = null;
+    picked.clear();
+    results.replaceChildren();
+    results.hidden = true;
+    renderParts();
+    renderTracks();
+    setStatus('');
+    if (open) void ensureContext();
+  }
+
   return {
+    setRoute,
+    advanced,
     open: () => void ensureContext(),
     openSettings() {
-      const details = query('[data-advanced]');
+      const details = advanced;
       details.open = true;
       details.querySelector('summary').focus();
     },
-    setRoute(nextRoute, open) {
-      if (route?.href === nextRoute?.href) return;
-      generation++;
-      resourceRequest?.abort();
-      active?.abort();
-      active = null;
-      lastJob = null;
-      if (nextRoute?.type === 'cheese') formatSelect.value = 'dash';
-      else if (route?.type === 'cheese') formatSelect.value = 'mp4';
-      route = nextRoute;
-      context = null;
-      loadingContext = false;
-      loadingTracks = false;
-      streams = null;
-      subtitles = [];
-      subtitlePartId = null;
-      picked.clear();
-      results.replaceChildren();
-      results.hidden = true;
-      renderParts();
-      renderTracks();
-      setStatus('');
-      if (open) void ensureContext();
-    },
+
   };
 }

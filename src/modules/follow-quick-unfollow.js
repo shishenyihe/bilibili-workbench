@@ -214,6 +214,7 @@ export function extractUserMetaFromFollowCard(card, userHint = null) {
 export async function undoUnfollowRecord(
   record,
   {
+    getOwner = () => getSelfMid(true),
     modifyRelation = modifySingleRelation,
     moveGroups = moveUsersToFollowGroups,
     historyStore = unfollowHistoryStore,
@@ -221,6 +222,9 @@ export async function undoUnfollowRecord(
 ) {
   const mid = String(record?.mid || '').trim();
   if (!mid) throw new Error('无效的 UP 主 ID');
+  if (record.ownerMid && String(await getOwner()) !== String(record.ownerMid)) {
+    throw new Error('当前账号与取关时不一致，已停止撤回');
+  }
   const isWhisper = Boolean(record?.isWhisper);
   await modifyRelation(mid, isWhisper ? RELATION_ACT.WHISPER : RELATION_ACT.FOLLOW);
 
@@ -317,8 +321,12 @@ async function quPerformQuickUnfollow(card, userHint, btn) {
   if (!meta.mid) return;
   btn.disabled = true;
   try {
+    const ownerMid = await getSelfMid(true);
+    if (!ownerMid || ownerMid !== quSelfMid || ownerMid !== getSpaceMid()) {
+      throw new Error('无法确认当前账号，请刷新关注页再操作');
+    }
     await modifySingleRelation(meta.mid, meta.isWhisper ? RELATION_ACT.UNWHISPER : RELATION_ACT.UNFOLLOW);
-    const record = { ...meta, source: 'quick', unfollowedAt: Date.now() };
+    const record = { ...meta, ownerMid, source: 'quick', unfollowedAt: Date.now() };
     unfollowHistoryStore.add(record);
     if (quSelfMid) followCacheStore.clear(quSelfMid);
     markFollowCardUnfollowedState(meta.mid, true, record);

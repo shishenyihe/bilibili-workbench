@@ -1,61 +1,130 @@
 import { settingsStore, watchSettingsChange } from '../core/storage.js';
+import { BSM_DESIGN_TOKENS_CSS } from './design-tokens.js';
 
 export const BSM_STYLE_ID = 'bsm-global-styles';
 
 export const BSM_COMMON_STYLES = `
+${BSM_DESIGN_TOKENS_CSS}
+
 .bsm-root [hidden] { display: none !important; }
 .bsm-root h2, .bsm-root h3 { margin: 0; }
 .bsm-root :focus-visible { outline: 2px solid var(--bsm-blue); outline-offset: 2px; }
 
-.bsm-root {
-  --bsm-pink: #FB7299;
-  --bsm-pink-hover: #FF85A7;
-  --bsm-pink-soft: rgba(251, 114, 153, 0.12);
-  --bsm-blue: #00AEEC;
-  --bsm-blue-hover: #22C1FA;
-  --bsm-blue-soft: rgba(0, 174, 236, 0.12);
-  --bsm-green: #16A34A;
-  --bsm-green-soft: rgba(22, 163, 74, 0.12);
-  --bsm-amber: #D97706;
-  --bsm-amber-soft: rgba(245, 158, 11, 0.14);
-  --bsm-red: #DC2626;
-  --bsm-red-soft: rgba(220, 38, 38, 0.12);
-
-  --bsm-bg: #F6F7F8;
-  --bsm-surface: #FFFFFF;
-  --bsm-surface-2: #F1F2F4;
-  --bsm-border: #E3E5E7;
-  --bsm-text: #18191C;
-  --bsm-text-2: #61666D;
-  --bsm-text-3: #9499A0;
-  --bsm-shadow: 0 16px 48px rgba(0, 0, 0, 0.16);
-  --bsm-card-shadow: 0 2px 8px rgba(0, 0, 0, 0.04);
-  --bsm-compact-panel-width: 410px;
-
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
-  color: var(--bsm-text);
-  color-scheme: light;
-  font-size: 13px;
-  line-height: 1.5;
-  box-sizing: border-box;
-}
-
-.bsm-root[data-theme="dark"] {
-  color-scheme: dark;
-  --bsm-bg: #121316;
-  --bsm-surface: #1B1D22;
-  --bsm-surface-2: #24272F;
-  --bsm-border: #2F333E;
-  --bsm-text: #ECEEF2;
-  --bsm-text-2: #A4AAB6;
-  --bsm-text-3: #717784;
-  --bsm-shadow: 0 20px 60px rgba(0, 0, 0, 0.55);
-  --bsm-card-shadow: 0 2px 10px rgba(0, 0, 0, 0.25);
-}
-
 .bsm-root *, .bsm-root *::before, .bsm-root *::after {
   box-sizing: border-box;
 }
+
+/* Unified Floating Edge-Tucking Dock (Matches Douyin Workbench 1:1) */
+.bsm-edge-dock {
+  position: fixed !important;
+  z-index: 2147483000 !important;
+  display: flex !important;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 6px;
+  background: var(--bsm-surface);
+  border: 1px solid var(--bsm-border-strong);
+  border-radius: 14px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.28);
+  backdrop-filter: blur(14px);
+  user-select: none;
+  opacity: 0.68;
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.18s ease, box-shadow 0.18s ease;
+}
+.bsm-edge-dock::before {
+  content: "";
+  position: absolute;
+  inset: -8px -10px;
+  z-index: -1;
+}
+.bsm-edge-dock.is-left {
+  border-left: none;
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+  transform: translateX(calc(-100% + 8px));
+}
+.bsm-edge-dock.is-right {
+  border-right: none;
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+  transform: translateX(calc(100% - 8px));
+}
+.bsm-edge-dock.is-left.is-expanded {
+  border-left: 1px solid var(--bsm-border-strong);
+  border-radius: 14px;
+  transform: translateX(6px);
+  opacity: 1;
+}
+.bsm-edge-dock.is-right.is-expanded {
+  border-right: 1px solid var(--bsm-border-strong);
+  border-radius: 14px;
+  transform: translateX(-6px);
+  opacity: 1;
+}
+.bsm-edge-dock.is-dragging {
+  border-radius: 14px;
+  transform: none !important;
+  transition: none !important;
+  opacity: 1;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.42);
+}
+.bsm-edge-dock-tab {
+  position: absolute;
+  top: 50%;
+  width: 3px;
+  height: 36px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, var(--bsm-pink), var(--bsm-blue));
+  transform: translateY(-50%);
+  pointer-events: none;
+  transition: opacity 0.16s ease;
+}
+.bsm-edge-dock.is-left .bsm-edge-dock-tab { right: 2px; }
+.bsm-edge-dock.is-right .bsm-edge-dock-tab { left: 2px; }
+.bsm-edge-dock.is-expanded .bsm-edge-dock-tab,
+.bsm-edge-dock.is-dragging .bsm-edge-dock-tab { opacity: 0; }
+.bsm-edge-dock-handle {
+  width: 24px;
+  height: 6px;
+  border-radius: 99px;
+  background: var(--bsm-border-strong);
+  cursor: grab;
+  opacity: 0.25;
+  transition: opacity 0.16s ease;
+}
+.bsm-edge-dock.is-expanded .bsm-edge-dock-handle,
+.bsm-edge-dock.is-dragging .bsm-edge-dock-handle { opacity: 1; }
+.bsm-edge-dock.is-dragging .bsm-edge-dock-handle { cursor: grabbing; }
+.bsm-edge-dock-btn {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  border: none;
+  background: transparent;
+  color: var(--bsm-text-2);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  pointer-events: none;
+  opacity: 0.2;
+  transition: all 0.15s ease;
+}
+.bsm-edge-dock.is-expanded .bsm-edge-dock-btn,
+.bsm-edge-dock.is-dragging .bsm-edge-dock-btn {
+  pointer-events: auto;
+  opacity: 1;
+}
+.bsm-edge-dock-btn:hover {
+  background: var(--bsm-pink-soft);
+  color: var(--bsm-pink);
+}
+.bsm-edge-dock-btn.primary {
+  background: linear-gradient(135deg, var(--bsm-pink), var(--bsm-blue));
+  color: #fff;
+}
+.bsm-edge-dock-btn.primary:hover { filter: brightness(1.08); color: #fff; }
 
 /* Floating launcher pill */
 .bsm-launcher {
@@ -225,12 +294,12 @@ ${BSM_COMMON_STYLES}
   .bsm-root .bsm-drawer { width: min(460px, 100vw); }
 }
 
-/* Fullscreen modal backdrop & workbench */
+/* Unified centered modal backdrop & workbench (Matches Douyin Workbench 1:1) */
 .bsm-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 99950;
-  background: rgba(15, 17, 21, 0.58);
+  z-index: 2147483100;
+  background: rgba(8, 10, 16, 0.62);
   backdrop-filter: blur(6px);
   display: flex;
   align-items: center;
@@ -238,7 +307,7 @@ ${BSM_COMMON_STYLES}
   padding: 18px;
   opacity: 0;
   pointer-events: none;
-  transition: opacity 0.2s ease;
+  transition: opacity 0.18s ease;
 }
 .bsm-backdrop.open {
   opacity: 1;
@@ -246,14 +315,14 @@ ${BSM_COMMON_STYLES}
 }
 
 .bsm-shell {
-  width: min(1400px, 96vw);
-  height: min(900px, 93vh);
+  width: min(1240px, calc(100vw - 36px));
+  height: min(820px, calc(100vh - 36px));
   background: var(--bsm-bg);
-  border: 1px solid var(--bsm-border);
-  border-radius: 16px;
+  border: 1px solid var(--bsm-border-strong);
+  border-radius: var(--bsm-radius-shell);
   box-shadow: var(--bsm-shadow);
   display: grid;
-  grid-template-columns: 176px 1fr;
+  grid-template-columns: var(--bsm-sidebar-w) minmax(0, 1fr);
   overflow: hidden;
   position: relative;
 }
@@ -1112,7 +1181,7 @@ ${BSM_COMMON_STYLES}
 .bsm-modal-overlay {
   position: fixed;
   inset: 0;
-  z-index: 99980;
+  z-index: 2147483200;
   background: rgba(0, 0, 0, 0.5);
   display: flex;
   align-items: center;
@@ -1158,7 +1227,7 @@ ${BSM_COMMON_STYLES}
 .bsm-drawer-overlay {
   position: fixed;
   inset: 0;
-  z-index: 99970;
+  z-index: 2147483150;
   background: rgba(0, 0, 0, 0.35);
   display: flex;
   justify-content: flex-end;
@@ -1176,9 +1245,9 @@ ${BSM_COMMON_STYLES}
 /* Toast */
 .bsm-toast-stack {
   position: fixed;
-  top: 20px;
+  top: 80px;
   right: 22px;
-  z-index: 99999;
+  z-index: 2147483300;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -2292,6 +2361,70 @@ ${BSM_COMMON_STYLES}
 }
 .bsm-root .bsm-floating-backdrop.open { visibility: visible; }
 .bsm-floating-backdrop.open > .bsm-floating-workbench { pointer-events: auto; }
+
+/* Unified Download Matrix & Table */
+.bsm-matrix {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  max-height: 96px;
+  overflow: auto;
+}
+.bsm-matrix-cell {
+  width: 11px;
+  height: 11px;
+  border-radius: 3px;
+  background: var(--bsm-surface-2);
+}
+.bsm-matrix-cell.downloading { background: var(--bsm-blue); }
+.bsm-matrix-cell.done { background: var(--bsm-green); }
+.bsm-matrix-cell.failed { background: var(--bsm-red); }
+.bsm-matrix-cell.skipped { background: var(--bsm-amber); }
+.bsm-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+.bsm-table th, .bsm-table td {
+  padding: 8px 9px;
+  border-bottom: 1px solid var(--bsm-border);
+  text-align: left;
+  vertical-align: middle;
+}
+.bsm-table th { color: var(--bsm-text-2); font-weight: 600; }
+.bsm-btn-icon { width: 30px; height: 30px; padding: 0; }
+.bsm-root[data-theme="amoled"] .bsm-view-dock.bsm-dock-contextual {
+  box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.55);
+}
+@media (min-width: 721px) {
+  .bsm-nav-item[data-view="settings"] { margin-top: auto; }
+  .bsm-sidebar-footer { margin-top: 6px; }
+}
+.bsm-root [data-advanced] > summary { font-size: 15px; font-weight: 600; cursor: pointer; }
+.bsm-root [data-advanced] label, .bsm-root .bsm-video-fields > label {
+  display: flex; gap: 12px; align-items: center; margin: 12px 0; flex-wrap: wrap;
+}
+.bsm-root [data-advanced] .bsm-input { flex: 1; min-width: 180px; }
+.bsm-root .bsm-video-fields { border: 0; min-width: 0; padding: 0; }
+.bsm-root .bsm-video-actions, .bsm-root .bsm-video-context { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 8px 0; }
+.bsm-root .bsm-video-context { justify-content: space-between; }
+.bsm-root .bsm-video-note { color: var(--bsm-text-2); line-height: 1.6; }
+.bsm-root .bsm-video-parts { display: grid; max-height: 180px; overflow: auto; }
+.bsm-root .bsm-video-sr-only { position: absolute; clip-path: inset(100%); }
+.bsm-root .bsm-video-details { margin-top: 12px; }
+.bsm-root [data-history-card] { overflow-x: auto; }
+.bsm-root [data-delete], .bsm-root [data-unfollow] { margin-left: 8px; }
+@media (min-width: 901px) and (max-width: 1160px) {
+  .bsm-root .bsm-brand { padding-inline: 2px; gap: 7px; }
+  .bsm-root .bsm-brand-title { white-space: nowrap; }
+  .bsm-root .bsm-shell { grid-template-columns: 156px minmax(0,1fr); }
+  .bsm-root .bsm-split-view { grid-template-columns: 172px minmax(0,1fr); }
+  .bsm-root .bsm-topbar-status { display: none; }
+}
+@media (max-width: 1000px) {
+  .bsm-root .bsm-topbar { flex-wrap: wrap; height: auto; padding: 8px 12px; }
+  .bsm-root .bsm-topbar-left { flex-wrap: wrap; }
+}
 `;
 
 export function injectBsmStyles() {

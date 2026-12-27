@@ -213,7 +213,7 @@ export async function loadFollowings({
   onProgress = null,
 } = {}) {
   const spaceUid = String(uid || getSpaceMid());
-  const selfUid = await getSelfMid();
+  const selfUid = await getSelfMid(true);
   const isSelf = Boolean(selfUid && spaceUid && selfUid === spaceUid);
 
   const stat = await fetchRelationStat(spaceUid);
